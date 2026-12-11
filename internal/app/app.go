@@ -19,6 +19,8 @@ import (
 	"github.com/liliang-cn/agent-go/v3/pkg/agent"
 	"github.com/liliang-cn/agent-go/v3/pkg/mcp"
 	"github.com/liliang-cn/superleo/internal/backend"
+	"github.com/liliang-cn/superleo/internal/debate"
+	"github.com/liliang-cn/superleo/internal/turnjournal"
 	"github.com/liliang-cn/superleo/internal/watchdog"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -107,8 +109,8 @@ type App struct {
 	// queenFor serialises becoming queen for the machines that joined
 	// (queenForWorkers).
 	queenFor sync.Mutex
-	// turnLog is every recent chat turn as it ran (turn_journal.go).
-	turnLog turnJournal
+	// turnLog is every recent chat turn as it ran (internal/turnjournal).
+	turnLog turnjournal.Journal
 	// Direct MCP calls from chat-block buttons and home tiles. See
 	// app_actions.go.
 	actionsOnce sync.Once
@@ -275,9 +277,9 @@ type App struct {
 	// loopback MCP server their permission prompts come through.
 	cli     *cliRunStore
 	cliOnce sync.Once
-	// Debates and implement-review tracks (app_debate.go, app_review.go);
+	// Debates and implement-review tracks (internal/debate, app_debate.go, app_review.go);
 	// stepRun, when set, runs their steps in place of real CLIs (tests).
-	debates    *debateStore
+	debates    *debate.Store
 	debateOnce sync.Once
 	stepRun    stepRunner
 	// cliDetached is set while SuperLeo stops: its coding runs carry on
@@ -702,7 +704,7 @@ var windowEmit = func(ctx context.Context, name string, payload map[string]any) 
 // against a nil context (which the Wails runtime treats as fatal).
 func (a *App) emit(name string, payload map[string]any) {
 	payload = a.withTurnSession(name, payload)
-	a.journal().record(name, payload)
+	a.turnLog.Record(name, payload)
 	// In-process listeners: an MCP caller waiting on its answer (mcp_ask.go).
 	a.taps.Range(func(_, fn any) bool {
 		fn.(func(string, map[string]any))(name, payload)

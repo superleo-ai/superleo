@@ -31,6 +31,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/liliang-cn/agentexec"
 	"github.com/liliang-cn/superleo/internal/backend"
+	"github.com/liliang-cn/superleo/internal/debate"
 )
 
 // CLIRunEvent is one thing a CLI run did, normalised across CLIs.
@@ -349,7 +350,7 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 		Session: session, Ask: ask, Chat: o.Chat, Queen: o.Queen != nil, Origin: o.Origin, State: "running", Started: time.Now(),
 		ReadOnly: o.ReadOnly}
 	if o.Prev == nil && o.Queen == nil && !o.ReadOnly {
-		run.Base = gitHead(dir)
+		run.Base = debate.GitHead(dir)
 	}
 
 	req := agentexec.Request{
@@ -431,7 +432,7 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 		}
 	}
 	if o.ReadOnly {
-		cliReadOnlyArgs(&req, agent)
+		debate.CLIReadOnlyArgs(&req, agent)
 	}
 	if agent == "codex" {
 		// Live web search: by default codex reads the web from a cache, and a
