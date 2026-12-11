@@ -1,0 +1,154 @@
+/* ---------------- App shell ---------------- */
+.app {
+  /* The sidebar sets its own width so it can collapse itself. */
+  display: grid;
+  grid-template-columns: auto 1fr;
+  grid-template-rows: 100%;
+  height: 100%;
+}
+
+/* ---------------- Sidebar ---------------- */
+/* The lane the traffic lights sit in.
+ *
+ * TitleBarHiddenInset (main.go) puts the close/minimise/zoom buttons inside
+ * the page's own top-left corner and hands the app the rest of the bar. So the
+ * sidebar opens with 38px of nothing — the buttons are drawn over it by the
+ * OS — and that strip is what the window is dragged by, since there is no
+ * title bar left to grab. The whole strip, not a handle inside it: a 4px seam
+ * between draggable and not is a window that sometimes moves.
+ *
+ * Off the desktop build entirely. In a browser tab there are no traffic
+ * lights, and 38px of blank sidebar would be 38px of nothing at all. */
+.sidebar-drag {
+  height: 38px; flex: none;
+  --wails-draggable: drag;
+}
+body:not(.desktop-shell) .sidebar-drag { display: none; }
+/* Dragging by the strip must not also select the text beside it. */
+.sidebar-drag * { --wails-draggable: no-drag; }
+
+.sidebar {
+  width: 232px;
+  background: var(--bg-1);
+  border-right: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  padding: 18px 12px;
+  transition: width 0.16s ease, padding 0.16s ease;
+}
+/* The drag lane already holds the top margin, and 18 + 38 is a gap the brand
+   falls out of the top of. */
+body.desktop-shell .sidebar { padding-top: 6px; }
+.sidebar.collapsed { width: 60px; padding: 18px 8px; }
+.sidebar.collapsed .brand { flex-direction: column; gap: 8px; padding: 0 0 14px; }
+.sidebar.collapsed .nav-item { justify-content: center; padding: 9px 0; }
+.sidebar.collapsed .nav-item .ic { margin: 0; }
+.sidebar.collapsed .nav > div + div { margin-top: 8px; }
+.brand-text { min-width: 0; }
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px 18px;
+}
+.brand-logo {
+  width: 32px; height: 32px;
+  border-radius: 9px;
+  background: linear-gradient(135deg, var(--accent), var(--accent-alt));
+  display: grid; place-items: center;
+  font-weight: 800; font-size: 16px; color: var(--on-accent);
+  box-shadow: 0 4px 14px var(--accent-glow);
+}
+/* The display face earns its keep on the things that are names rather than
+   text: the app, the sections of the nav, a page title, a conversation. */
+.brand-name { font-family: var(--font-display); font-weight: 400; font-size: 23px; letter-spacing: -0.2px; line-height: 1.1; }
+.brand-sub { font-size: 11px; color: var(--text-3); margin-top: 1px; }
+
+.nav { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+/* Was 10px uppercase letterspaced — the standard way to whisper a heading, and
+   the reason these three read as system chrome rather than as the shelves the
+   nav is divided into. Set in the display face they are labels on a cabinet. */
+.nav-section { font-family: var(--font-display); font-style: italic; font-size: 14px; text-transform: none; letter-spacing: 0; color: var(--text-3); padding: 16px 10px 5px; font-weight: 400; }
+.nav-item {
+  display: flex; align-items: center; gap: 11px;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  color: var(--text-1);
+  background: none; border: none;
+  text-align: left; width: 100%;
+  font-size: 13.5px; font-weight: 500;
+  transition: background 0.12s, color 0.12s;
+}
+.nav-item:hover { background: var(--bg-hover); color: var(--text-0); }
+.nav-item.active { background: var(--accent-soft); color: var(--accent-hover); }
+.nav-item .ic { width: 17px; text-align: center; opacity: 0.9; font-size: 15px; }
+
+.sidebar-footer {
+  margin-top: auto; padding: 10px 4px 0;
+  display: flex; align-items: center;
+  border-top: 1px solid var(--border);
+}
+.sidebar.collapsed .sidebar-footer { justify-content: center; padding: 10px 0 0; }
+
+/* ---------------- Main column ---------------- */
+.main { display: flex; flex-direction: column; min-width: 0; background: var(--bg-0); }
+
+/* ---------------- Status bar ---------------- */
+.statusbar {
+  /* min-height, not height: the pills wrap when there is no room for them, and
+     a bar fixed at 46px does not grow to hold the second row — it spills it
+     over the page heading underneath. */
+  min-height: 46px;
+  border-bottom: 1px solid var(--border);
+  display: flex; align-items: center; gap: 16px;
+  padding: 5px 20px;
+  background: var(--bg-1);
+  flex-shrink: 0;
+}
+.status-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.status-dot.ok { background: var(--green); box-shadow: 0 0 8px rgba(62, 207, 142, 0.6); }
+.status-dot.bad { background: var(--red); box-shadow: 0 0 8px rgba(240, 85, 107, 0.6); }
+.status-dot.unknown { background: var(--text-3); }
+.status-main { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 13px; }
+.status-pills { display: flex; gap: 8px; margin-left: auto; align-items: center; }
+.pill {
+  font-size: 11px; padding: 3px 9px; border-radius: 20px;
+  background: var(--bg-3); color: var(--text-1);
+  border: 1px solid var(--border); white-space: nowrap;
+}
+.pill b { color: var(--text-0); font-weight: 600; }
+.status-err { color: var(--red); font-size: 12px; }
+/* The status text and the row of controls share one line, and when they cannot
+   both have it the text is the one that gives — the controls are 44px targets
+   on a phone and shrinking them is what put them below a fingertip in the
+   first place.
+   But a flex item defaults to min-width: auto, which refuses to shrink below
+   its own longest word, and with overflow visible the surplus is not clipped,
+   it is painted: a backend error in the bar came out as three wrapped lines of
+   red text lying across the bell and the avatar. It gets one line and an
+   ellipsis instead. Nothing is lost — the full message is already the title of
+   that span, and the page it is about says it in full. */
+.status-main { min-width: 0; overflow: hidden; white-space: nowrap; }
+.status-err { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* And the cluster itself has to be as unshrinkable as the buttons in it.
+   Pinning only the buttons was half an answer: .status-pills kept flex-shrink:
+   1, so a long error squeezed the container down to 126px while its five 44px
+   children refused to follow — they overflowed it leftward and were drawn
+   across the very text that had pushed them. Measured: buttons 120..378 inside
+   a box of 252..378, with the error underneath them. */
+.status-pills { flex: none; }
+/* The state word does not shrink; the error beside it does. Both were elastic
+   and the shorter one lost first, so the row read "Not ... — dial tcp …" —
+   the two words that say what happened, truncated to make room for the detail
+   about it. */
+.status-label { flex: none; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------------- Content ---------------- */
+.content { flex: 1; min-height: 0; display: flex; }
+.view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+
+.view-header { padding: 20px 24px 0; }
+.view-title { font-family: var(--font-display); font-size: 27px; font-weight: 400; letter-spacing: -0.3px; line-height: 1.15; }
+.view-desc { color: var(--text-2); font-size: 13px; margin-top: 3px; }
+

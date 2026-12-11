@@ -1,0 +1,358 @@
+/* ---------------- Narrow screens ---------------- */
+/*
+ * Measured on a 390x844 viewport before any of this existed: every one of the
+ * seven views scrolled sideways, the document 706px wide inside a 390px window.
+ * One element did most of it — the status pills, 553px of unbreakable row, with
+ * a memory pill carrying a host and port. Everything to its right (the theme
+ * picker, sign out, the avatar button) sat off-screen, reachable only by
+ * dragging the whole page sideways, which drags the conversation with it.
+ *
+ * These rules are ordered the way the failures were: stop the page overflowing
+ * at all, then make the rows that caused it behave, then give a phone the shape
+ * of an app rather than a shrunken desktop.
+ */
+
+/* --- 1. Nothing may push the document wider than the window. --- */
+.status-pills { flex-wrap: wrap; justify-content: flex-end; row-gap: 4px; min-width: 0; }
+/* The memory pill is the long one: a host and a port that nobody reads twice.
+   Truncated rather than wrapped, because a two-line pill is worse than an
+   elided one, and the whole value is still on the title. */
+.pill { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pill b { overflow: hidden; text-overflow: ellipsis; }
+
+/* --- 2. The rows that overflowed, page by page. --- */
+/* Knowledge: a row of actions 407px wide. It carries flex-shrink: 0 — the
+   buttons are deliberately never squeezed — inside a header that says nowrap,
+   so it could only overflow. The header wraps instead, and the actions drop to
+   a line of their own at full size, which is what they wanted all along.
+   Records: the tab strip, same shape. */
+.view-header.with-action { flex-wrap: wrap; }
+.vh-actions, .tabs { flex-wrap: wrap; min-width: 0; }
+/* Dashboard: the run clock. It is one line of numbers that must stay one line,
+   so it scrolls inside its own box instead of widening the page. */
+.cr-clock { max-width: 100%; overflow-x: auto; }
+
+@media (max-width: 640px) {
+  /* --- 3. The shape of the thing. --- */
+  /* The sidebar leaves the layout and becomes a drawer. Sixty pixels of icon
+     rail is fifteen per cent of a phone, spent on navigation that is used once
+     a minute. */
+  .app { grid-template-columns: 1fr; }
+  .sidebar {
+    position: fixed; inset: 0 auto 0 0; z-index: 70;
+    width: 232px; padding: 18px 12px;
+    transform: translateX(-100%);
+    transition: transform 0.18s ease;
+    box-shadow: 0 0 40px rgba(0, 0, 0, 0.35);
+  }
+  /* Open by the same flag the desktop uses for expanded, so the drawer is the
+     existing state under another layout rather than a second one to keep in
+     step. */
+  .sidebar:not(.collapsed) { transform: translateX(0); }
+  .sidebar.collapsed { width: 232px; padding: 18px 12px; }
+  /* Tapping anywhere else closes it. */
+  .sidebar-scrim {
+    display: block; position: fixed; inset: 0; z-index: 69;
+    background: rgba(0, 0, 0, 0.45);
+  }
+  /* A drawer that is open must show its labels; collapsed styling belongs to
+     the desktop rail. */
+  .sidebar.collapsed .brand { flex-direction: row; gap: 10px; padding: 0 0 14px; }
+  .sidebar.collapsed .nav-item { justify-content: flex-start; padding: 9px 10px; }
+
+  /* The side panel becomes a sheet across the bottom. At 330px on a 390px
+     screen it was the whole window anyway, and half a conversation behind a
+     panel is worse than a sheet you can dismiss. */
+  .trace-panel {
+    position: fixed; inset: auto 0 0 0; z-index: 65;
+    width: auto !important; height: 72vh;
+    border-left: none; border-top: 1px solid var(--border);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.3);
+  }
+  .trace-panel.collapsed { position: static; height: auto; box-shadow: none; }
+  /* Dragging an edge is a mouse gesture; a sheet has a fixed height. */
+  .panel-resizer { display: none; }
+
+  /* Touch targets. 44px is the smallest thing a finger hits reliably, and
+     nearly every control here was built at 22–30px for a cursor. */
+  .panel-toggle, .nav-item, .pill-btn, .theme-toggle, .btn.sm, .emotion-btn {
+    min-height: 44px;
+  }
+  .panel-toggle { width: 44px; height: 44px; }
+  .panel-toggle.inline { width: 40px; height: 40px; margin: 0; }
+  .panel-tab { width: 44px; height: 44px; }
+
+  /* The composer is what a phone is actually here for, so it gets the room. */
+  .composer { padding: 10px 12px; }
+  .content { padding: 0; }
+
+  /* An action row that refuses to shrink has to be given a line of its own,
+     or it sizes to its content and wraps nothing. Full width, allowed to
+     shrink, and then its buttons wrap inside it. */
+  .vh-actions { flex: 1 1 100%; min-width: 0; }
+  /* The header carries three read-only pills — memory, skills, MCP — that are
+     diagnostics, not controls. On a phone they cost the whole width and wrap
+     into a second row, which is how the header ended up sitting on top of the
+     page. They are on the Settings page in full; the header keeps the things
+     you can actually press. */
+  .status-pills { flex-wrap: nowrap; }
+  /* The drawer handle and five 44px controls leave about sixty pixels for the
+     status, and "Connecting…" alone is eighty-five. So on a phone the word
+     gives way to the dot — green is the same sentence in less room — but only
+     while everything is fine. "Not ready" is news and keeps its words, and so
+     does the error beside it, which is the whole reason to look up here. */
+  .statusbar.ok .status-label { display: none; }
+  /* And when something is wrong there is a sentence to read, which sixty pixels
+     beside five buttons is not a place for: squeezed, "Not ready — dial tcp
+     …refused" came out as a red sliver one character wide. The bar was built to
+     grow — min-height, not height, and its own comment says so — so the status
+     takes a line and the controls keep theirs. Only when there is something to
+     say: the ready state stays one row, which is nearly always. */
+  .statusbar { flex-wrap: wrap; }
+  .statusbar:not(.ok) .status-main { flex: 1 1 100%; }
+  /* Tab strips scroll sideways rather than wrap: a wrapped strip puts its last
+     tab alone on a second row, which reads as a separate thing. */
+  .settings-tabs, .tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+  .settings-tabs::-webkit-scrollbar, .tabs::-webkit-scrollbar { display: none; }
+  .settings-tab, .tab { flex: none; }
+  .status-pills .pill { display: none; }
+  .statusbar { gap: 10px; padding-inline: 12px; }
+
+  /* Every remaining control built for a cursor. Measured, not guessed: these
+     are the classes a sweep of all seven views found still under 40px tall. */
+  .settings-tab,
+  .pw-toggle,
+  .tab,
+  .btn,
+  .ea-root .btn.sm,
+  .cr-btn,
+  .link-btn,
+  .cr-health-more,
+  .session-id {
+    min-height: 44px;
+  }
+  .pw-toggle, .link-btn, .session-id { padding-inline: 12px; }
+  /* Two inputs side by side inside a card that is already narrow leaves the
+     model field about eight characters wide. Stacked, each one is a full-width
+     44px target. */
+  .ea-agent-overrides { grid-template-columns: 1fr; }
+  .ea-agent-overrides .input, .ea-root .input { min-height: 44px; }
+  /* The composer's own controls — Attach, Clear, prompt preview, send. They
+     come from the shadcn button, which has no class of ours to hang a rule on,
+     so they are reached through the toolbar they sit in. These are the buttons
+     a phone presses most and they were the smallest left on the page, at 32
+     and 36 pixels. */
+  .composer button { min-height: 44px; }
+}
+
+/* The drawer's handle, and the scrim behind it. Both off the desktop entirely —
+   there the sidebar is always on screen and carries its own collapse button. */
+.nav-open { display: none; }
+.sidebar-scrim { display: none; }
+@media (max-width: 640px) {
+  .nav-open { display: grid; margin-right: 2px; }
+  /* The scrim comes back with the handle. It is turned on further up, inside
+     the phone block that shapes the drawer — and then turned off again by the
+     unconditional rule two lines above this one, which is later in the file
+     and wins. The handle was restated here and the scrim was not, so the
+     drawer opened with nothing behind it: no dimming, and no way to close it
+     by tapping the page, because tapping the page is what the scrim is. */
+  .sidebar-scrim { display: block; }
+}
+
+/* ---------------- Safe area ---------------- */
+/*
+ * A notched phone, once viewport-fit=cover hands the page the whole screen.
+ * Every one of these elements touches an edge, and an edge on an iPhone is
+ * under the notch, the rounded corner, or the home indicator.
+ *
+ * env() is zero everywhere else — a desktop, an Android without cutouts, the
+ * Wails window — so these rules cost nothing off a phone and there is no media
+ * query around them. The fallback argument covers browsers that do not know
+ * env() at all, where it is also zero.
+ *
+ * Untested on real hardware: this is the standard treatment, applied to every
+ * element that reaches an edge, but a simulated 390x844 viewport reports no
+ * insets, so nothing here has been seen working.
+ */
+.statusbar {
+  padding-top: max(5px, env(safe-area-inset-top, 0px));
+  padding-left: max(20px, env(safe-area-inset-left, 0px));
+  padding-right: max(20px, env(safe-area-inset-right, 0px));
+}
+/* The composer is the one thing a thumb reaches for, and the home indicator
+   sits exactly where its buttons are. */
+.composer {
+  padding-bottom: max(14px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(14px, env(safe-area-inset-left, 0px));
+  padding-right: max(14px, env(safe-area-inset-right, 0px));
+}
+/* Fixed layers set their own edges, so each needs its own inset. */
+.toasts { margin-bottom: env(safe-area-inset-bottom, 0px); }
+.dash-full-bar { padding-top: max(10px, env(safe-area-inset-top, 0px)); }
+.dash-full-body {
+  padding-bottom: max(24px, env(safe-area-inset-bottom, 0px));
+  padding-left: max(28px, env(safe-area-inset-left, 0px));
+  padding-right: max(28px, env(safe-area-inset-right, 0px));
+}
+
+@media (max-width: 640px) {
+  /* The drawer comes out of the left edge, which in landscape is the notch. */
+  .sidebar {
+    padding-top: max(18px, env(safe-area-inset-top, 0px));
+    padding-bottom: max(18px, env(safe-area-inset-bottom, 0px));
+    padding-left: max(12px, env(safe-area-inset-left, 0px));
+  }
+  /* The sheet sits on the bottom edge, so its content stops above the home
+     indicator rather than under it. */
+  .trace-panel { padding-bottom: env(safe-area-inset-bottom, 0px); }
+  /* Restated here because the safe-area rules above are outside any query and
+     later in the file, so without this they win and hand a 390px screen the
+     desktop's 20px gutters back. */
+  .composer { padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px)); }
+  .statusbar { padding-inline: max(12px, env(safe-area-inset-left, 0px)) max(12px, env(safe-area-inset-right, 0px)); }
+}
+
+/* ---------------- Touch, corrected ---------------- */
+/*
+ * The first pass at touch targets measured height and never width, so a column
+ * of things 44px tall and 22–36px wide passed and the theme picker still could
+ * not be hit with a thumb. Width is the axis these controls are short on:
+ * every one of them is an icon in a square.
+ */
+@media (max-width: 640px) {
+  .theme-toggle, .panel-toggle.inline, .composer button { min-width: 44px; }
+
+  /* The swatches were 22px dots in a row eight pixels apart — five of them
+     inside a 194px panel. Enlarging the dot would crowd the row, so the dot
+     stays 22px and the padding around it does the catching: the button is 44
+     square, the colour is drawn only in the content box. */
+  .tp-swatch {
+    width: 44px; height: 44px;
+    padding: 11px;
+    background-clip: content-box;
+    border: none;
+  }
+  /* The ring belongs to the dot, not to the button. A box-shadow follows the
+     element's own edge, so on a 44px hit area it drew a large circle floating
+     well clear of the 22px swatch — the "big ring around it" this was supposed
+     to avoid. Drawn as a pseudo-element inset to the padding instead, it sits
+     where the colour is. */
+  .tp-swatch { position: relative; box-shadow: none; }
+  .tp-swatch.on { box-shadow: none; }
+  .tp-swatch.on::after {
+    content: ""; position: absolute; inset: 8px;
+    border-radius: 50%; border: 2px solid var(--sw);
+  }
+  .tp-swatches { gap: 0; margin-inline: -11px; }
+
+  /* iOS zooms the whole page when a field smaller than 16px takes focus, and
+     zooming is off, so the page just sits there magnified with no way back.
+     Sixteen is the threshold, not a preference. */
+  input, textarea, select { font-size: 16px; }
+
+  /* The light/dark pair inside the picker, the last row still built for a
+     cursor. */
+  .tp-seg-btn { min-height: 44px; }
+
+  /* No double-tap-to-zoom delay on anything that is meant to be tapped. */
+  button, a, [role="button"], [role="tab"] { touch-action: manipulation; }
+
+  /* The control room header laid its brand and its chips side by side and
+     never wrapped, so at 354px the eyebrow was clipped mid-word and the clock
+     landed on top of the model chip. Each part gets its own line. */
+  .cr-head { flex-wrap: wrap; }
+  .cr-brand { flex: 1 1 100%; }
+  .cr-chips { margin-left: 0; }
+  .cr-clock { margin-left: 0; }
+}
+
+/* The knowledge graph is another app's page in a frame; see KnowledgeView. */
+.graph-narrow { display: none; }
+@media (max-width: 640px) {
+  .graph-frame { display: none; }
+  .graph-narrow {
+    display: block;
+    padding: 18px 16px;
+    font-size: 13px; line-height: 1.6; color: var(--text-2);
+    background: var(--bg-2);
+    border: 1px dashed var(--border-strong);
+    border-radius: var(--radius);
+  }
+  /* The search overlay belongs to the frame that is no longer there. */
+  .knowledge-search { display: none; }
+}
+
+@media (max-width: 640px) {
+  /* A schedule's name shared one nowrap row with Run now / Pause / Delete, and
+     lost: 64px of ellipsis against three buttons. The name goes on its own
+     line and the buttons keep theirs. */
+  .rc-title { flex-wrap: wrap; row-gap: 8px; }
+  .rc-title .sched-name { flex: 1 1 100%; }
+}
+
+/* Naming a dashboard, in the app's own dialog rather than window.prompt —
+   which in the desktop build introduced itself as "127.0.0.1:43521 says". */
+.nd-modal { width: min(440px, calc(100vw - 32px)); }
+.nd-body { padding: 16px 18px; display: flex; flex-direction: column; gap: 8px; }
+.nd-label { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.6px; }
+.nd-label + .nd-label, .nd-body .input + .nd-label { margin-top: 8px; }
+.nd-prompt {
+  font-size: 12.5px; color: var(--text-2); line-height: 1.5;
+  padding: 8px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-2); border: 1px solid var(--border);
+  max-height: 96px; overflow-y: auto;
+}
+.nd-note { font-size: 12px; color: var(--text-3); line-height: 1.5; }
+.nd-foot {
+  display: flex; justify-content: flex-end; gap: 8px;
+  padding: 12px 18px; border-top: 1px solid var(--border);
+}
+/* A failed save, where the alert used to be. */
+.nd-error {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); z-index: 90;
+  padding: 10px 14px; border-radius: var(--radius);
+  background: rgba(240, 85, 107, 0.12); border: 1px solid rgba(240, 85, 107, 0.4);
+  color: var(--red); font-size: 13px;
+}
+
+/* ---------------- One shape along the status bar ---------------- */
+/*
+ * The row mixed three radii and two heights: the readout pills were 20px, the
+ * avatar button 999px, and the theme and sign-out buttons square-cornered at
+ * --radius-sm — so a single strip of controls read as three different kinds of
+ * thing. They are all the same kind of thing: a small piece of status you can
+ * sometimes press.
+ *
+ * Fully round, one height, one border. The icon buttons become circles because
+ * a pill with nothing but an icon in it is a circle.
+ */
+.statusbar .pill,
+.statusbar .pill-btn,
+.statusbar .theme-toggle {
+  border-radius: 999px;
+  min-height: 26px;
+  border: 1px solid var(--border);
+  box-sizing: border-box;
+}
+.statusbar .theme-toggle { width: 26px; height: 26px; padding: 0; }
+/* A pill with nothing but an icon in it is a circle, and every icon control in
+   this strip is the same circle — the bell, the avatar, the theme swatch. */
+.statusbar .pill-btn.icon-only {
+  width: 26px; height: 26px; padding: 0;
+  display: grid; place-items: center;
+}
+
+@media (max-width: 640px) {
+  /* Touch sizing keeps the shape: bigger circles, not rounded rectangles. */
+  .statusbar .pill-btn { min-height: 44px; }
+  .statusbar .pill-btn.icon-only { width: 44px; height: 44px; }
+  .statusbar .theme-toggle { width: 44px; height: 44px; min-height: 44px; }
+}
+

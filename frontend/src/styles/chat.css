@@ -1,0 +1,334 @@
+/* ---------------- Chat ---------------- */
+/* The trace panel owns its own width so it can collapse itself without the
+   layout having to know whether it is open. */
+.chat-layout { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.chat-main { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+
+.transcript { flex: 1; overflow-y: auto; padding: 20px 24px; display: flex; flex-direction: column; gap: 16px; }
+
+/* The bubbles that used to live here — .msg, .msg-avatar, .msg-body and the
+   gradient square that marked the assistant — are gone with the symmetry they
+   drew. See "Conversation: one table, two voices" at the end of this file for
+   what replaced them; nothing renders these class names any more. */
+.msg-cursor { display: inline-block; width: 7px; height: 15px; background: var(--accent); margin-left: 2px; vertical-align: text-bottom; animation: blink 1s steps(2) infinite; border-radius: 1px; }
+@keyframes blink { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
+
+/* An ask that failed says so in its own bubble: a sibling may be streaming
+   happily and a single banner could not tell them apart. */
+.msg-error {
+  margin-top: 6px; padding: 7px 10px;
+  font-size: 12px; color: var(--red);
+  background: rgba(240, 85, 107, 0.08);
+  border: 1px solid rgba(240, 85, 107, 0.28);
+  border-radius: var(--radius-sm);
+  white-space: pre-wrap; word-break: break-word;
+}
+
+/* A stopped answer is not a failed one, so it is muted rather than red. */
+.msg-stopped {
+  margin-top: 6px; padding: 7px 10px;
+  font-size: 12px; color: var(--text-3);
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.emotion-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  font-size: 11px; margin-top: 8px; padding: 2px 8px;
+  background: var(--bg-3); border: 1px solid var(--border); border-radius: 20px;
+  color: var(--text-2);
+}
+
+/* The strip under a finished assistant message: copy action and mood chip on
+   one row. The chip keeps its own margin-top when it appears alone elsewhere
+   (Transcript), so it is cleared here rather than removed there. */
+.msg-footer {
+  display: flex; align-items: center; gap: 8px;
+  margin: 4px 0 0 4px;
+}
+.msg-footer .emotion-chip { margin-top: 0; }
+
+.empty-state { margin: auto; text-align: center; color: var(--text-2); max-width: 420px; }
+.empty-state .big { font-size: 38px; margin-bottom: 12px; }
+.empty-state h3 { font-family: var(--font-display); color: var(--text-0); font-size: 26px; font-weight: 400; margin-bottom: 6px; line-height: 1.2; }
+.empty-hint { color: var(--amber); font-size: 13px; margin-top: 14px; background: rgba(245,177,76,0.08); border: 1px solid rgba(245,177,76,0.25); padding: 8px 12px; border-radius: var(--radius-sm); }
+
+/* composer */
+.composer { padding: 14px 24px 18px; border-top: 1px solid var(--border); }
+/* Composer now uses the AI Elements <PromptInput>; legacy .composer-box /
+   .composer textarea / .send-btn rules were removed — the unlayered
+   `.composer textarea` was overriding the component's Tailwind px-4 py-3
+   padding (text hugged the edge). */
+
+/* ---------------- Tool trace ---------------- */
+.trace-panel {
+  width: 330px;
+  border-left: 1px solid var(--border);
+  background: var(--bg-1);
+  display: flex; flex-direction: column; min-height: 0;
+  transition: width 0.16s ease;
+}
+.trace-panel.collapsed {
+  width: 0; border-left: none; overflow: visible;
+}
+/* The collapsed rail floats over the conversation, because the panel itself is
+   nought pixels wide. The absolute positioning is on the rail, not on each
+   button: put it on the buttons and every one of them lands on the same
+   coordinates, which is exactly what happened when a second icon was added —
+   two buttons, one visible, the other underneath it. */
+.trace-panel.collapsed .panel-rail {
+  position: absolute; top: 10px; right: 10px; z-index: 2;
+  display: flex; flex-direction: column; gap: 6px;
+}
+.trace-panel.collapsed .panel-toggle {
+  background: var(--bg-1); border: 1px solid var(--border);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+}
+.trace-panel.collapsed .panel-toggle:hover { background: var(--bg-hover); }
+
+/* Shared collapse/expand affordance for the side panels. */
+.panel-toggle {
+  position: relative;
+  display: grid; place-items: center;
+  width: 28px; height: 28px; border-radius: 7px; flex: none;
+  background: none; border: none; color: var(--text-2); cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.panel-toggle:hover { background: var(--bg-hover); color: var(--text-0); }
+.panel-toggle.inline { width: 22px; height: 22px; margin: -4px -4px -4px 0; }
+.panel-badge {
+  position: absolute; top: -3px; right: -4px;
+  min-width: 15px; height: 15px; padding: 0 3px;
+  display: grid; place-items: center;
+  border-radius: 8px; background: var(--accent); color: var(--on-accent);
+  font-size: 9.5px; font-weight: 700; line-height: 1;
+}
+.trace-head {
+  padding: 13px 16px; border-bottom: 1px solid var(--border);
+  font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px;
+  color: var(--text-2); display: flex; align-items: center; justify-content: space-between;
+}
+.trace-list { flex: 1; overflow-y: auto; padding: 10px; font-family: var(--font-mono); font-size: 12px; display: flex; flex-direction: column; gap: 3px; }
+.trace-row {
+  display: flex; gap: 7px; align-items: baseline;
+  padding: 5px 8px; border-radius: var(--radius-sm); color: var(--text-1);
+}
+.trace-row.inner { margin-left: 18px; color: var(--text-2); }
+.trace-row .tr-arrow { flex-shrink: 0; }
+.trace-row .tr-tool { color: var(--cyan); font-weight: 600; }
+.trace-row.inner .tr-tool { color: var(--text-1); }
+.trace-row .tr-args { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-row .tr-status { margin-left: auto; flex-shrink: 0; }
+.tr-ok { color: var(--green); }
+.tr-fail { color: var(--red); }
+.trace-empty { color: var(--text-3); font-size: 12px; padding: 14px; text-align: center; font-family: var(--font-sans); }
+
+/* With two questions in flight the panel labels each ask's tools, otherwise
+   the two logs read as one interleaved run. */
+.trace-group { display: flex; flex-direction: column; gap: 8px; }
+.trace-group-head {
+  display: flex; align-items: center; gap: 6px; min-width: 0;
+  padding: 2px 2px 0;
+  font-family: var(--font-sans); font-size: 11px; color: var(--text-3);
+}
+.trace-group-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.trace-dot { width: 6px; height: 6px; border-radius: 50%; flex: none; background: var(--text-3); }
+.trace-dot.streaming { background: var(--accent); animation: blink 1.2s steps(2) infinite; }
+.trace-dot.done { background: var(--green); }
+.trace-dot.error { background: var(--red); }
+.trace-event { color: var(--text-3); font-style: italic; padding: 4px 8px; font-size: 11px; }
+
+/* ---------------- Agent view ---------------- */
+
+/* deliverables */
+.deliverables-panel { border-left: 1px solid var(--border); background: var(--bg-1); display: flex; flex-direction: column; min-height: 0; }
+.deliv-list { flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 6px; }
+.deliv-item {
+  display: flex; align-items: center; gap: 10px; padding: 9px 11px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: var(--radius-sm);
+  text-align: left; width: 100%; color: var(--text-1); transition: background 0.12s, border-color 0.12s;
+}
+.deliv-item:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+/* The row holds two targets now — open the preview, or save a copy — so the
+   name is its own button and the row is a plain container. min-width:0 keeps a
+   long filename from pushing the download button out of the card. */
+.deliv-open {
+  display: flex; align-items: center; gap: 10px;
+  flex: 1; min-width: 0; text-align: left; color: inherit; background: none; border: none;
+  font: inherit; padding: 0; cursor: pointer;
+}
+.deliv-download {
+  flex-shrink: 0; display: grid; place-items: center;
+  width: 26px; height: 26px; border-radius: var(--radius-sm);
+  background: none; border: 1px solid transparent; color: var(--text-3); cursor: pointer;
+}
+.deliv-download:hover { background: var(--bg-2); border-color: var(--border); color: var(--text-0); }
+.deliv-icon { font-size: 16px; flex-shrink: 0; }
+.deliv-meta { min-width: 0; flex: 1; }
+.deliv-name { font-size: 13px; color: var(--text-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.deliv-sub { font-size: 11px; color: var(--text-3); }
+
+/* ---------------- Buttons ---------------- */
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px;
+  background: var(--accent); color: var(--on-accent); border: none;
+  padding: 9px 18px; border-radius: 8px; font-size: 13.5px; font-weight: 600;
+  transition: background 0.12s, opacity 0.12s;
+}
+.btn:hover:not(:disabled) { background: var(--accent-hover); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.ghost { background: var(--bg-3); color: var(--text-0); border: 1px solid var(--border-strong); }
+.btn.ghost:hover:not(:disabled) { background: var(--bg-hover); }
+.btn.sm { padding: 6px 12px; font-size: 12.5px; }
+/* The button on the destructive side of a confirmation. Filled rather than
+   outlined: it is the one being asked about, and a pair where neither is the
+   answer makes the reader work out which is which. */
+.btn.danger { background: var(--red); color: #fff; }
+.btn.danger:hover:not(:disabled) { filter: brightness(1.08); }
+
+/* An icon standing in for a control that used to hold a whole row. Square, so
+   a row of them reads as a toolbar rather than as buttons of assorted widths;
+   .on marks the one whose panel is currently open, because an icon that
+   toggles something has to say which way it is. */
+.btn.icon-only {
+  padding: 6px;
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.btn.ghost.icon-only.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+/* ---------------- Settings ---------------- */
+.settings-scroll { flex: 1; overflow-y: auto; padding: 20px 24px 40px; }
+.settings-grid { max-width: 720px; display: flex; flex-direction: column; gap: 20px; }
+.card {
+  background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 18px 20px;
+}
+.card-title { font-family: var(--font-display); font-size: 19px; font-weight: 400; line-height: 1.2; margin-bottom: 4px; }
+.card-desc { font-size: 12px; color: var(--text-2); margin-bottom: 16px; }
+.field { display: flex; flex-direction: column; gap: 6px; margin-bottom: 14px; }
+.field:last-child { margin-bottom: 0; }
+.field label { font-size: 12px; color: var(--text-1); font-weight: 600; }
+.field .hint { font-size: 11px; color: var(--text-3); }
+.input {
+  background: var(--bg-2); border: 1px solid var(--border-strong); border-radius: 8px;
+  color: var(--text-0); padding: 9px 12px; font-size: 13px; outline: none; width: 100%;
+}
+.input:focus { border-color: var(--accent-border); }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.input-pw { position: relative; }
+.input-pw .input { padding-right: 42px; }
+.pw-toggle {
+  position: absolute; right: 6px; top: 50%; transform: translateY(-50%);
+  background: none; border: none; color: var(--text-2); font-size: 12px; padding: 5px 8px; border-radius: 6px;
+}
+.pw-toggle:hover { color: var(--text-0); background: var(--bg-hover); }
+
+.toggle { display: flex; align-items: center; gap: 11px; }
+.switch {
+  position: relative; width: 40px; height: 22px; flex-shrink: 0;
+  background: var(--bg-3); border: 1px solid var(--border-strong); border-radius: 20px; transition: background 0.15s;
+}
+.switch.on { background: var(--accent); border-color: var(--accent); }
+.switch .knob { position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; background: white; border-radius: 50%; transition: transform 0.15s; }
+.switch.on .knob { transform: translateX(18px); }
+
+.settings-actions { display: flex; align-items: center; gap: 12px; max-width: 720px; }
+.save-note { font-size: 12px; }
+.save-note.ok { color: var(--green); }
+.save-note.err { color: var(--red); }
+
+/* ---------------- Avatar ---------------- */
+.avatar-scroll { flex: 1; overflow-y: auto; padding: 20px 24px 40px; }
+.avatar-grid { max-width: 720px; display: flex; flex-direction: column; gap: 20px; }
+.url-box {
+  display: flex; align-items: center; gap: 10px;
+  background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; font-family: var(--font-mono); font-size: 12.5px; color: var(--cyan);
+}
+.url-box .url-label { color: var(--text-3); font-family: var(--font-sans); }
+.emotion-btns { display: flex; flex-wrap: wrap; gap: 10px; }
+.emotion-btn {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  background: var(--bg-2); border: 1px solid var(--border-strong); border-radius: var(--radius);
+  padding: 12px 18px; color: var(--text-1); min-width: 84px; transition: all 0.12s;
+}
+.emotion-btn:hover { background: var(--bg-hover); border-color: var(--accent-border); color: var(--text-0); transform: translateY(-1px); }
+.emotion-btn .em-emoji { font-size: 24px; }
+.emotion-btn .em-label { font-size: 12px; }
+
+/* ---------------- Placeholder views ---------------- */
+.placeholder-scroll { flex: 1; overflow-y: auto; padding: 24px; display: grid; place-items: start center; }
+.placeholder-card {
+  max-width: 520px; width: 100%; text-align: center;
+  background: var(--bg-1); border: 1px solid var(--border); border-radius: var(--radius-lg);
+  padding: 40px 32px; margin-top: 24px;
+}
+.placeholder-card .pc-icon { font-size: 44px; margin-bottom: 16px; }
+.placeholder-card h2 { font-size: 20px; margin-bottom: 8px; }
+.placeholder-card p { color: var(--text-2); font-size: 13.5px; line-height: 1.6; }
+.coming-badge {
+  display: inline-block; margin-bottom: 18px; font-size: 11px; font-weight: 600;
+  text-transform: uppercase; letter-spacing: 0.6px; color: var(--accent-hover);
+  background: var(--accent-soft); border: 1px solid var(--accent-border);
+  padding: 4px 12px; border-radius: 20px;
+}
+.feature-list { text-align: left; margin-top: 20px; display: flex; flex-direction: column; gap: 10px; }
+.feature-list .fl-item { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; color: var(--text-1); }
+.feature-list .fl-item .fl-dot { color: var(--accent); margin-top: 1px; }
+
+/* ---------------- Modal ---------------- */
+.modal-overlay {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.6); backdrop-filter: blur(3px);
+  display: grid; place-items: center; z-index: 100; padding: 40px;
+}
+.modal {
+  background: var(--bg-1); border: 1px solid var(--border-strong); border-radius: var(--radius-lg);
+  width: 100%; max-width: 760px; max-height: 80vh; display: flex; flex-direction: column;
+  box-shadow: var(--shadow); overflow: hidden;
+}
+.modal-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--border); }
+.modal-title { font-family: var(--font-mono); font-size: 13px; color: var(--text-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.modal-close { background: none; border: none; color: var(--text-2); font-size: 18px; padding: 2px 8px; border-radius: 6px; }
+.modal-close:hover { color: var(--text-0); background: var(--bg-hover); }
+.modal-body { overflow: auto; padding: 16px 18px; }
+.modal-body pre { font-family: var(--font-mono); font-size: 12.5px; color: var(--text-1); white-space: pre-wrap; word-break: break-word; }
+
+/* ---------------- Prompt preview ----------------
+   The turn a send would make, read-only. Monospace throughout because what is
+   being shown is the literal text a provider would receive, and a proportional
+   font quietly lies about how a prompt is laid out. */
+.pp-modal { max-width: 900px; max-height: 86vh; }
+.pp-body { display: flex; flex-direction: column; gap: 10px; }
+.pp-facts { display: flex; flex-wrap: wrap; gap: 14px; font-family: var(--font-mono); font-size: 11px; color: var(--text-2); }
+.pp-facts b { color: var(--text-0); font-size: 13px; font-variant-numeric: tabular-nums; margin-right: 3px; }
+.pp-note { font-family: var(--font-mono); font-size: 10.5px; line-height: 1.5; color: var(--text-2); }
+.pp-problem { font-family: var(--font-mono); font-size: 12px; color: var(--red); border: 1px dashed var(--red); border-radius: var(--radius-sm); padding: 10px 12px; }
+.pp-section { border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; }
+.pp-section-h { display: flex; align-items: center; gap: 7px; width: 100%; padding: 8px 10px; background: none; border: none; cursor: pointer; color: var(--text-1); text-align: left; }
+.pp-section-h:hover { background: var(--bg-hover); }
+.pp-section-t { font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; }
+.pp-section-m { margin-left: auto; font-family: var(--font-mono); font-size: 10px; color: var(--text-2); }
+.pp-section-b { border-top: 1px solid var(--border); padding: 10px; max-height: 340px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.pp-section-b pre { font-family: var(--font-mono); font-size: 11.5px; line-height: 1.55; color: var(--text-1); white-space: pre-wrap; word-break: break-word; margin: 0; }
+.pp-empty { font-family: var(--font-mono); font-size: 11px; line-height: 1.55; color: var(--text-2); }
+.pp-msg { display: flex; flex-direction: column; gap: 3px; border-left: 2px solid var(--border-strong); padding-left: 8px; }
+.pp-role { font-family: var(--font-mono); font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; color: var(--text-2); }
+.pp-tools { display: flex; flex-wrap: wrap; gap: 5px; }
+.pp-tools code { font-family: var(--font-mono); font-size: 10.5px; padding: 2px 7px; border: 1px solid var(--border); border-radius: 999px; color: var(--text-1); background: var(--bg-0); }
+
+.spinner {
+  width: 14px; height: 14px; border: 2px solid rgba(127,127,127,0.35); border-top-color: currentColor;
+  border-radius: 50%; animation: spin 0.7s linear infinite; display: inline-block;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.loading-row { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; padding: 20px; }
+

@@ -1,0 +1,882 @@
+/* ================= Control room =================
+   An instrument panel that follows the app's theme. Light is paper and
+   cobalt — the data-sheet look; dark is the cockpit. Same four signal
+   colours in both: one for what is alive, amber for what costs, rose for
+   what was refused, lime for what got through. Every glow and tint is
+   derived from the -rgb triplets so both themes stay consistent. */
+/* `.cr` is the Stats page itself; `.cr-scope` is for anything that borrows one
+   of its pieces somewhere else — the chat rail's activity feed reuses the
+   ticker and the counters, and every colour in them is one of these tokens. */
+.cr, .cr-scope {
+  /* The daylight instrument panel, on paper rather than on screen-white. The
+     four signal hues are now the app's own four — teal, amber, red, green —
+     instead of a private set: a control room that borrows the building's
+     colours still reads as instruments, and a #1f5eff blue on warm paper was
+     the one thing in here that looked printed by a different machine. */
+  --cr-bg: #f4f6f8; --cr-panel: #ffffff; --cr-panel-2: #f8fafb; --cr-line: #e1e6ea; --cr-line-2: #c7d0d7;
+  --cr-text: #0e1a22; --cr-dim: #5b6973; --cr-mute: #87939c;
+  --cr-cyan: #c98208; --cr-amber: #b06a00; --cr-rose: #d0313f; --cr-lime: #12805c;
+  --cr-cyan-rgb: 201,130,8; --cr-amber-rgb: 176,106,0; --cr-rose-rgb: 208,49,63; --cr-lime-rgb: 18,128,92;
+  --cr-on-accent: #ffffff; --cr-glow: .25;
+  --cr-mono: var(--font-mono);
+  color: var(--cr-text);
+}
+.cr {
+  flex: 1; overflow-y: auto; padding: 14px 18px 36px; display: flex; flex-direction: column; gap: 10px;
+  background: radial-gradient(1200px 600px at 20% -10%, rgba(var(--cr-cyan-rgb), .07) 0%, var(--cr-bg) 55%), var(--cr-bg);
+  position: relative;
+}
+[data-theme="dark"] .cr::before { opacity: .18; }
+[data-theme="dark"] .cr, [data-theme="dark"] .cr-scope {
+  /* Night in the same room: a warm black, not a blue one. The signal colours
+     stay bright and stay cold-bright — they are additive light on a dark
+     stage, which is the one place in this app where that is the point. */
+  --cr-bg: #0a1015; --cr-panel: #0f171d; --cr-panel-2: #141e25; --cr-line: #1f2c35; --cr-line-2: #2e3f4a;
+  --cr-text: #e6ebf7; --cr-dim: #6b7690; --cr-mute: #3c4762;
+  --cr-cyan: #f2a516; --cr-amber: #ffb547; --cr-rose: #ff5c7a; --cr-lime: #9dff6a;
+  --cr-cyan-rgb: 94,224,255; --cr-amber-rgb: 255,181,71; --cr-rose-rgb: 255,92,122; --cr-lime-rgb: 157,255,106;
+  --cr-on-accent: #04121a; --cr-glow: .45;
+}
+[data-theme="dark"] .cr {
+  background: radial-gradient(1200px 600px at 20% -10%, #241a12 0%, var(--cr-bg) 55%), var(--cr-bg);
+}
+.cr::before { content: ""; position: absolute; inset: 0; pointer-events: none;
+  background-image: linear-gradient(var(--cr-line) 1px, transparent 1px), linear-gradient(90deg, var(--cr-line) 1px, transparent 1px);
+  background-size: 48px 48px; opacity: .55; mask-image: linear-gradient(#000 0%, transparent 70%); }
+.cr > * { position: relative; }
+.cr .cyan { color: var(--cr-cyan); } .cr .amber { color: var(--cr-amber); } .cr .rose { color: var(--cr-rose); } .cr .lime { color: var(--cr-lime); } .cr .cr-dim { color: var(--cr-dim); }
+
+.cr-eyebrow { font-family: var(--cr-mono); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--cr-dim); font-weight: 600; display: inline-flex; align-items: center; gap: 6px; }
+.cr-eyebrow b { color: var(--cr-text); }
+.cr-tag { font-family: var(--cr-mono); font-size: 10px; padding: 2px 8px; border: 1px solid var(--cr-line-2); border-radius: 999px; color: var(--cr-dim); white-space: nowrap; margin-left: auto; letter-spacing: .04em; }
+.cr-tag.cyan { color: var(--cr-cyan); border-color: rgba(var(--cr-cyan-rgb),.45); background: rgba(var(--cr-cyan-rgb),.08); box-shadow: 0 0 14px rgba(var(--cr-cyan-rgb),.15); }
+.cr-tag.amber { color: var(--cr-amber); border-color: rgba(var(--cr-amber-rgb),.45); background: rgba(var(--cr-amber-rgb),.08); }
+.cr-tag.rose { color: var(--cr-rose); border-color: rgba(var(--cr-rose-rgb),.45); background: rgba(var(--cr-rose-rgb),.08); }
+.cr-tag.lime { color: var(--cr-lime); border-color: rgba(var(--cr-lime-rgb),.45); background: rgba(var(--cr-lime-rgb),.08); }
+
+.cr-panel { background: linear-gradient(180deg, var(--cr-panel-2), var(--cr-panel)); border: 1px solid var(--cr-line); border-radius: 10px; padding: 12px 14px; min-width: 0; animation: cr-in .5s cubic-bezier(.2,.8,.2,1) both; }
+.cr-panel-h { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--cr-cyan); }
+.cr-panel-h svg { flex: none; }
+.cr-panel-h.float { position: absolute; left: 12px; right: 12px; top: 10px; z-index: 2; pointer-events: none; }
+[data-theme="dark"] .cr-panel-h.float { text-shadow: 0 1px 3px #000; }
+.cr-panel-h.float .cr-tag { pointer-events: auto; background: var(--cr-panel); }
+
+/* header */
+.cr-head { display: flex; align-items: center; gap: 14px; padding: 8px 4px 2px; }
+.cr-brand { display: flex; align-items: center; gap: 10px; font-family: var(--cr-mono); }
+.cr-brand b { font-size: 15px; letter-spacing: .18em; font-weight: 800; }
+.cr-led { width: 10px; height: 10px; border-radius: 50%; background: var(--cr-mute); box-shadow: 0 0 0 3px rgba(var(--cr-cyan-rgb),0); transition: all .4s; }
+.cr-led.on { background: var(--cr-cyan); box-shadow: 0 0 12px var(--cr-cyan), 0 0 0 3px rgba(var(--cr-cyan-rgb),.2); animation: cr-breathe 2.2s ease-in-out infinite; }
+.cr-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-left: 6px; }
+.cr-chip { display: inline-flex; align-items: center; gap: 6px; font-family: var(--cr-mono); font-size: 11px; color: var(--cr-text); padding: 4px 10px; border: 1px solid var(--cr-line-2); border-radius: 999px; background: rgba(255,255,255,.02); }
+.cr-chip svg { color: var(--cr-cyan); }
+.cr-clock { margin-left: auto; display: flex; align-items: center; gap: 8px; font-family: var(--cr-mono); font-size: 16px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--cr-text); }
+.cr-clock svg { color: var(--cr-dim); }
+
+/* hero */
+.cr-orbital-foot { display: flex; justify-content: space-between; margin-top: 8px; font-family: var(--cr-mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--cr-dim); }
+.cr-orbital-foot b { color: var(--cr-text); font-size: 13px; margin-right: 4px; }
+.cr-orbital-foot .rose b { color: var(--cr-rose); } .cr-orbital-foot .lime b { color: var(--cr-lime); }
+
+.cr-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.cr-stats.five { grid-template-columns: repeat(5, 1fr); }
+@media (max-width: 1100px) { .cr-stats.five { grid-template-columns: repeat(3, 1fr); } }
+@media (max-width: 640px) { .cr-stats.five { grid-template-columns: repeat(2, 1fr); } }
+.cr-stat { background: linear-gradient(180deg, var(--cr-panel-2), var(--cr-panel)); border: 1px solid var(--cr-line); border-radius: 10px; padding: 12px 14px; position: relative; overflow: hidden; animation: cr-in .5s cubic-bezier(.2,.8,.2,1) both; }
+.cr-stat:nth-child(2) { animation-delay: .05s } .cr-stat:nth-child(3) { animation-delay: .1s } .cr-stat:nth-child(4) { animation-delay: .15s } .cr-stat:nth-child(5) { animation-delay: .2s } .cr-stat:nth-child(6) { animation-delay: .25s }
+.cr-stat::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: var(--cr-line-2); }
+.cr-stat.cyan::after { background: var(--cr-cyan); box-shadow: 0 0 10px rgba(var(--cr-cyan-rgb), var(--cr-glow)); }
+.cr-stat.amber::after { background: var(--cr-amber); } .cr-stat.rose::after { background: var(--cr-rose); } .cr-stat.lime::after { background: var(--cr-lime); }
+.cr-stat-h { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+.cr-ico { width: 24px; height: 24px; border-radius: 6px; display: inline-flex; align-items: center; justify-content: center; background: rgba(var(--cr-cyan-rgb),.1); color: var(--cr-cyan); }
+.cr-stat.amber .cr-ico { background: rgba(var(--cr-amber-rgb),.12); color: var(--cr-amber); } .cr-stat.rose .cr-ico { background: rgba(var(--cr-rose-rgb),.12); color: var(--cr-rose); } .cr-stat.lime .cr-ico { background: rgba(var(--cr-lime-rgb),.12); color: var(--cr-lime); }
+.cr-stat-v { font-family: var(--cr-mono); font-size: 26px; font-weight: 800; letter-spacing: -.5px; font-variant-numeric: tabular-nums; line-height: 1.05; }
+/* break-all splits at any character, so a model name that has perfectly good
+   break points — gemini-3.8-flash-high — came out as "gemini-3.8-flas /
+   h-high" the moment the card was narrow enough to wrap. On a desktop it never
+   wrapped, so the rule looked harmless for as long as nobody opened it on a
+   phone. anywhere keeps the hyphens as the break points and only splits a
+   token that genuinely has none. */
+.cr-stat-txt { font-size: 15px; letter-spacing: 0; overflow-wrap: anywhere; }
+/* This line carries a URL, which is one unbreakable token and so ran straight
+   out of the card. */
+.cr-stat-s { font-family: var(--cr-mono); font-size: 10px; color: var(--cr-dim); margin-top: 5px; letter-spacing: .02em; overflow-wrap: anywhere; }
+
+/* task bar */
+.cr-taskbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: var(--cr-panel); border: 1px solid var(--cr-line); border-radius: 10px; padding: 8px 12px; }
+.cr-taskbar select, .cr-taskbar .input { font-family: var(--cr-mono); font-size: 12px; background: var(--cr-bg); color: var(--cr-text); border: 1px solid var(--cr-line-2); border-radius: 7px; padding: 7px 10px; }
+.cr-taskbar select { max-width: 330px; }
+.cr-taskbar .input { flex: 1; min-width: 240px; }
+.cr-taskbar .input:focus, .cr-taskbar select:focus, .cr-knob input:focus { outline: none; border-color: var(--cr-cyan); box-shadow: 0 0 0 3px rgba(var(--cr-cyan-rgb),.15); }
+.cr-knob { display: inline-flex; align-items: center; gap: 5px; font-family: var(--cr-mono); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; color: var(--cr-dim); }
+.cr-knob input { width: 56px; padding: 6px 7px; font-family: var(--cr-mono); font-size: 12px; background: var(--cr-bg); color: var(--cr-text); border: 1px solid var(--cr-line-2); border-radius: 6px; }
+.cr-btn { display: inline-flex; align-items: center; gap: 6px; font-family: var(--cr-mono); font-size: 12px; font-weight: 700; letter-spacing: .04em; padding: 7px 12px; border-radius: 7px; border: 1px solid var(--cr-line-2); background: var(--cr-panel-2); color: var(--cr-text); cursor: pointer; transition: transform .12s, box-shadow .2s, background .2s; }
+.cr-btn:hover:not(:disabled) { transform: translateY(-1px); background: var(--cr-line); }
+.cr-btn:disabled { opacity: .45; cursor: not-allowed; }
+.cr-btn.primary { background: var(--cr-cyan); border-color: var(--cr-cyan); color: var(--cr-on-accent); box-shadow: 0 0 18px rgba(var(--cr-cyan-rgb),.35); }
+.cr-btn.primary:hover:not(:disabled) { box-shadow: 0 0 26px rgba(var(--cr-cyan-rgb),.55); }
+
+.cr-empty { display: flex; align-items: center; gap: 10px; font-family: var(--cr-mono); font-size: 11.5px; color: var(--cr-dim); padding: 26px; border: 1px dashed var(--cr-line-2); border-radius: 10px; }
+.cr-empty svg { color: var(--cr-cyan); flex: none; }
+
+/* segment strip */
+.cr-segs { display: flex; align-items: center; background: var(--cr-panel); border: 1px solid var(--cr-line); border-radius: 10px; padding: 8px 12px; overflow-x: auto; gap: 0; }
+.cr-segs-meta { padding-right: 14px; margin-right: 12px; border-right: 1px solid var(--cr-line-2); white-space: nowrap; }
+.cr-seg { font-family: var(--cr-mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; padding: 5px 10px; border-radius: 6px; color: var(--cr-mute); display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; border: 1px solid transparent; transition: all .3s; }
+.cr-seg b { color: var(--cr-dim); }
+.cr-seg.done { color: var(--cr-text); border-color: var(--cr-line-2); } .cr-seg.done b { color: var(--cr-lime); }
+.cr-seg.active { color: var(--cr-on-accent); background: var(--cr-cyan); font-weight: 800; box-shadow: 0 0 16px rgba(var(--cr-cyan-rgb),.45); animation: cr-breathe 1.8s ease-in-out infinite; } .cr-seg.active b { color: var(--cr-on-accent); }
+.cr-seg.failed { color: var(--cr-rose); border-color: rgba(var(--cr-rose-rgb),.4); }
+.cr-seg-gap { flex: 0 0 16px; height: 1px; border-top: 1px dashed var(--cr-line-2); }
+
+/* rows */
+.cr-row3 { display: grid; grid-template-columns: 1fr 1.25fr 1fr; gap: 10px; }
+.cr-row3.wide { grid-template-columns: 1.3fr 1.3fr 1fr; }
+@media (max-width: 1240px) { .cr-stats { grid-template-columns: repeat(2, 1fr); } .cr-row3, .cr-row3.wide { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 860px) { .cr-hero, .cr-row3, .cr-row3.wide { grid-template-columns: 1fr; } }
+
+/* plan */
+.cr-plan { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; max-height: 250px; overflow: auto; }
+.cr-plan li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: baseline; font-family: var(--cr-mono); font-size: 11px; padding: 5px 8px; border-radius: 6px; color: var(--cr-dim); animation: cr-in .4s both; }
+.cr-plan li.done { color: var(--cr-text); } .cr-plan li.done .cr-plan-i { color: var(--cr-lime); }
+.cr-plan li.next { color: var(--cr-text); background: rgba(var(--cr-cyan-rgb),.07); border: 1px solid rgba(var(--cr-cyan-rgb),.25); } .cr-plan li.next .cr-plan-i { color: var(--cr-cyan); animation: cr-breathe 1.4s infinite; }
+.cr-plan-i { text-align: center; }
+.cr-plan-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-note { font-family: var(--cr-mono); font-size: 10.5px; color: var(--cr-dim); line-height: 1.5; }
+.cr-note.small { font-size: 9.5px; margin-top: 8px; text-transform: uppercase; letter-spacing: .06em; }
+
+/* context heat grid */
+
+/* cache bars */
+
+/* graph */
+
+/* wall */
+.cr-wall { display: grid; grid-template-columns: repeat(auto-fill, 16px); gap: 3px; }
+.cr-wall i { width: 16px; height: 16px; border-radius: 3px; background: var(--cr-cyan); opacity: .85; display: flex; align-items: center; justify-content: center; font-size: 10px; font-style: normal; color: var(--cr-on-accent); animation: cr-pop .3s cubic-bezier(.2,.9,.3,1.4) both; }
+.cr-wall i.x { background: transparent; border: 1px solid var(--cr-rose); color: var(--cr-rose); opacity: 1; }
+.cr-wall i.c { background: rgba(var(--cr-cyan-rgb),.35); }
+.cr-wall i.seg { box-shadow: inset 0 0 0 2px var(--cr-panel), inset 0 0 0 3.5px var(--cr-lime); }
+
+/* activity */
+.cr-log { font-family: var(--cr-mono); font-size: 10.5px; line-height: 1.6; max-height: 250px; overflow-y: auto; background: var(--cr-bg); border: 1px solid var(--cr-line); border-radius: 8px; padding: 8px 10px; color: var(--cr-text); }
+.cr-line { white-space: pre; overflow: hidden; text-overflow: ellipsis; animation: cr-slide .3s ease-out both; }
+.cr-line .at { color: var(--cr-mute); margin-right: 8px; } .cr-line .k { display: inline-block; width: 64px; color: var(--cr-dim); }
+.cr-line.model .k { color: var(--cr-cyan); } .cr-line.segment { color: var(--cr-lime); font-weight: 700; }
+.cr-line.interrupt { color: var(--cr-amber); font-weight: 700; } .cr-line.resume { color: var(--cr-cyan); font-weight: 700; }
+.cr-task-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.cr-task-chips:empty { display: none; }
+.cr-task-chips .cr-tag { margin-left: 0; }
+.cr-task-chips.detail { margin-right: 14px; }
+.cr-line.lint, .cr-line.error { color: var(--cr-rose); } .cr-line.compact, .cr-line.retry { color: var(--cr-amber); }
+
+/* ledger */
+.cr-big { font-family: var(--cr-mono); font-size: 40px; font-weight: 800; letter-spacing: -1.5px; line-height: 1; margin: 2px 0 2px; }
+.cr-big.rose { color: var(--cr-rose); text-shadow: 0 0 18px rgba(var(--cr-rose-rgb),.45); } .cr-big.lime { color: var(--cr-lime); text-shadow: 0 0 18px rgba(var(--cr-lime-rgb),.35); }
+.cr-ledger { display: grid; grid-template-columns: 1fr 34px; grid-template-areas: "k n" "bar n"; gap: 2px 8px; align-items: center; margin-top: 7px; }
+.cr-ledger .k { grid-area: k; font-family: var(--cr-mono); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--cr-dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-ledger .bar { grid-area: bar; height: 5px; background: var(--cr-line); border-radius: 3px; overflow: hidden; }
+.cr-ledger .bar i { display: block; height: 100%; background: var(--cr-cyan); transition: width .6s cubic-bezier(.2,.8,.2,1); }
+.cr-ledger.rose .bar i { background: var(--cr-rose); } .cr-ledger.amber .bar i { background: var(--cr-amber); }
+.cr-ledger .n { grid-area: n; font-family: var(--cr-mono); font-size: 11px; text-align: right; font-variant-numeric: tabular-nums; }
+.cr-final { font-family: var(--cr-mono); font-size: 10px; color: var(--cr-dim); background: var(--cr-bg); border: 1px solid var(--cr-line); border-radius: 6px; padding: 8px 10px; margin-top: 10px; max-height: 90px; overflow: auto; white-space: pre-wrap; }
+
+.cr-foot { display: flex; justify-content: space-between; font-family: var(--cr-mono); font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--cr-mute); padding: 6px 4px 0; }
+
+@keyframes cr-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes cr-pop { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: scale(1); } }
+@keyframes cr-slide { from { opacity: 0; transform: translateX(-6px); } to { opacity: 1; transform: none; } }
+@keyframes cr-breathe { 0%, 100% { filter: brightness(1); } 50% { filter: brightness(1.35); } }
+@media (prefers-reduced-motion: reduce) { .cr *, .cr *::before, .cr *::after { animation: none !important; transition: none !important; } }
+
+/* ---- the fleet: every task at once ----
+   One card per task, its own hue everywhere it appears (card, segment strip,
+   bead on the orbital), so several tasks stay telling-apart at a glance. */
+.cr-fleet { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 10px; }
+.cr-task { position: relative; text-align: left; font: inherit; color: var(--cr-text); background: linear-gradient(180deg, var(--cr-panel-2), var(--cr-panel)); border: 1px solid var(--cr-line); border-left: 3px solid hsl(var(--hue) 80% 55%); border-radius: 10px; padding: 10px 12px 34px; cursor: pointer; transition: transform .15s, box-shadow .2s, border-color .2s; animation: cr-in .4s both; }
+.cr-task:hover { transform: translateY(-1px); border-color: var(--cr-line-2); }
+.cr-task.focus { box-shadow: 0 0 0 2px hsl(var(--hue) 80% 55% / .55), 0 8px 24px rgba(0,0,0,.18); }
+.cr-task.live { box-shadow: 0 0 22px hsl(var(--hue) 80% 55% / .25); }
+.cr-task.live.focus { box-shadow: 0 0 0 2px hsl(var(--hue) 80% 55% / .7), 0 0 22px hsl(var(--hue) 80% 55% / .3); }
+.cr-task-h { display: flex; align-items: center; gap: 8px; }
+.cr-task-led { width: 8px; height: 8px; border-radius: 50%; background: var(--cr-mute); flex: none; }
+.cr-task-led.on { background: hsl(var(--hue) 85% 60%); box-shadow: 0 0 10px hsl(var(--hue) 85% 60%); animation: cr-breathe 1.8s ease-in-out infinite; }
+.cr-task-led.done { background: var(--cr-lime); } .cr-task-led.off { background: var(--cr-rose); }
+.cr-task-led.hue { background: hsl(var(--hue) 85% 60%); box-shadow: 0 0 8px hsl(var(--hue) 85% 60%); }
+.cr-task-goal { font-family: var(--cr-mono); font-size: 12px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+.cr-task-segs { display: flex; gap: 3px; margin: 8px 0 7px; }
+.cr-task-segs i { flex: 1; height: 4px; border-radius: 2px; background: var(--cr-line-2); }
+.cr-task-segs i.done { background: hsl(var(--hue) 80% 55%); }
+.cr-task-segs i.on { background: hsl(var(--hue) 80% 55%); animation: cr-breathe 1.2s infinite; box-shadow: 0 0 8px hsl(var(--hue) 80% 55%); }
+.cr-task-row { display: flex; gap: 10px; flex-wrap: wrap; font-family: var(--cr-mono); font-size: 10px; color: var(--cr-dim); letter-spacing: .02em; }
+.cr-task-row b { color: var(--cr-text); font-size: 11.5px; }
+.cr-task-row .rose b { color: var(--cr-rose); }
+.cr-task-time { margin-left: auto; }
+.cr-task-actions { position: absolute; left: 12px; bottom: 8px; display: flex; gap: 6px; }
+.cr-btn.tiny { padding: 3px 8px; font-size: 10px; gap: 4px; border-radius: 5px; }
+
+.cr-check input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--cr-cyan); padding: 0; }
+
+/* ---- health: the install, not the run ----
+   Three counts and then only what is wrong. A failing check keeps its fix
+   text on the card, because the detail alone ("no LLM provider configured")
+   is the half nobody can act on. */
+.cr-health-top { display: flex; align-items: center; gap: 12px; }
+.cr-health-counts { display: flex; gap: 12px; font-family: var(--cr-mono); font-size: 10px; letter-spacing: .06em; text-transform: uppercase; color: var(--cr-dim); }
+.cr-health-counts b { font-size: 17px; font-weight: 800; margin-right: 4px; font-variant-numeric: tabular-nums; }
+.cr-health-counts .lime b { color: var(--cr-lime); } .cr-health-counts .amber b { color: var(--cr-amber); } .cr-health-counts .rose b { color: var(--cr-rose); }
+.cr-health-counts .cr-dim b { color: var(--cr-mute); }
+.cr-health-top .cr-btn { margin-left: auto; }
+.cr-health-home { font-family: var(--cr-mono); font-size: 9.5px; color: var(--cr-mute); margin: 7px 0 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; }
+.cr-health-check { display: grid; gap: 2px; font-family: var(--cr-mono); font-size: 10.5px; line-height: 1.45; border-left: 2px solid var(--cr-line-2); padding: 5px 0 5px 8px; margin-top: 7px; animation: cr-slide .3s both; }
+.cr-health-check b { font-size: 10px; letter-spacing: .04em; color: var(--cr-text); }
+.cr-health-check span { color: var(--cr-dim); word-break: break-word; }
+.cr-health-check em { font-style: normal; color: var(--cr-amber); }
+.cr-health-check.fail { border-left-color: var(--cr-rose); background: rgba(var(--cr-rose-rgb),.06); }
+.cr-health-check.fail b { color: var(--cr-rose); }
+.cr-health-check.warn { border-left-color: var(--cr-amber); }
+.cr-health-check.ok b { color: var(--cr-lime); }
+.cr-health-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 9px; padding: 0; border: 0; background: none; cursor: pointer; font-family: var(--cr-mono); font-size: 9.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--cr-dim); }
+.cr-health-more:hover { color: var(--cr-cyan); }
+.cr-health-list { max-height: 300px; overflow: auto; }
+
+/* ---- run trace: one row per event ----
+   The wall is prose; this is the ledger. Fixed columns and tabular numerals
+   because the questions asked of it — which tool took eleven seconds, where
+   the cache stopped hitting — are all comparisons down a column. */
+.cr-trace-overlay { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 32px; background: rgba(14,26,34,.22); backdrop-filter: blur(3px); }
+.cr-trace { width: 100%; max-width: 1180px; max-height: 86vh; display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; background: linear-gradient(180deg, var(--cr-panel-2), var(--cr-panel)); border: 1px solid var(--cr-line-2); border-radius: 10px; box-shadow: 0 20px 60px rgba(0,0,0,.45); }
+.cr-trace .cr-panel-h { margin-bottom: 0; }
+.cr-trace-x { background: none; border: none; color: var(--cr-dim); cursor: pointer; padding: 2px 4px; border-radius: 5px; display: inline-flex; }
+.cr-trace-x:hover { color: var(--cr-text); background: var(--cr-line); }
+/* The conversation's turns above the JSONL: who answered each, in what order
+   engines were tried, first words / total time, and the steps on a click. */
+.cr-turns { flex-shrink: 0; display: flex; flex-direction: column; gap: 2px; max-height: 26vh; overflow: auto; border: 1px solid var(--cr-line); border-radius: 8px; padding: 4px; background: var(--cr-panel-2); }
+.cr-turn-row { display: grid; grid-template-columns: 12px 8px 62px minmax(0,1fr) auto auto; gap: 8px; align-items: center; width: 100%; background: none; border: 0; padding: 4px 6px; color: var(--cr-text); font: 12px var(--cr-mono); text-align: left; cursor: pointer; border-radius: 5px; }
+.cr-turn-row:hover { background: var(--cr-bg); }
+.cr-turn-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--cr-mute); }
+.cr-turn.done .cr-turn-dot { background: var(--cr-lime); }
+.cr-turn.running .cr-turn-dot { background: var(--cr-amber); }
+.cr-turn.error .cr-turn-dot { background: var(--cr-rose); }
+.cr-turn-time, .cr-turn-ms { color: var(--cr-dim); }
+.cr-turn-msg { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-turn-by { color: var(--cr-amber); white-space: nowrap; }
+.cr-turn-err { color: var(--cr-rose); font: 11px var(--cr-mono); padding: 0 6px 4px 34px; }
+.cr-turn-steps { font: 11px var(--cr-mono); color: var(--cr-dim); padding: 2px 6px 6px 34px; }
+.cr-turn-steps > div { display: grid; grid-template-columns: 52px 110px 90px minmax(0,1fr); gap: 8px; padding: 1px 0; }
+.cr-turn-steps > div > span:last-child { color: var(--cr-text); overflow-wrap: anywhere; }
+.cr-trace-bar { flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
+/* The panel's height is shared out from the bottom: the event list scrolls,
+   and the turns, the bar and the header above it keep their own height. */
+.cr-trace > .cr-panel-h { flex-shrink: 0; }
+.cr-trace-bar .input { flex: 1; min-width: 0; font-family: var(--cr-mono); font-size: 12px; background: var(--cr-bg); color: var(--cr-text); border: 1px solid var(--cr-line-2); border-radius: 7px; padding: 6px 10px; }
+.cr-trace-rows { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--cr-line); border-radius: 8px; background: var(--cr-bg); padding: 4px 0; }
+.cr-trace-row { display: grid; grid-template-columns: 64px 92px 30px minmax(90px, 180px) 56px 76px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 2px 10px; font-family: var(--cr-mono); font-size: 10.5px; line-height: 1.6; color: var(--cr-dim); font-variant-numeric: tabular-nums; }
+.cr-trace-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cr-trace-row.head { position: sticky; top: -4px; z-index: 1; background: var(--cr-bg); color: var(--cr-mute); text-transform: uppercase; letter-spacing: .08em; font-size: 9px; border-bottom: 1px solid var(--cr-line); padding-bottom: 4px; margin-bottom: 3px; }
+.cr-trace-row:not(.head):hover { background: var(--cr-panel-2); }
+.cr-trace-row .e { color: var(--cr-cyan); }
+.cr-trace-row.tool_start .e, .cr-trace-row.tool_end .e { color: var(--cr-lime); }
+.cr-trace-row.lint .e, .cr-trace-row.error .e, .cr-trace-row.bad .e { color: var(--cr-rose); }
+.cr-trace-row.compaction .e, .cr-trace-row.model_retry .e { color: var(--cr-amber); }
+.cr-trace-row .s { color: var(--cr-text); }
+.cr-trace-row .k i { font-style: normal; color: var(--cr-lime); }
+.cr-trace-row .x { color: var(--cr-mute); }
+.cr-trace-row.bad .x { color: var(--cr-rose); }
+.cr-trace-rows .cr-note { padding: 14px 12px; }
+.cr-trace-row.opens { cursor: pointer; }
+.cr-trace-row .e svg { display: inline; vertical-align: -1px; margin-right: 2px; }
+.cr-trace-detail { margin: 2px 10px 8px 74px; padding: 8px 10px; border: 1px solid var(--cr-line); border-radius: 7px; background: var(--cr-panel); font-family: var(--cr-mono); font-size: 11px; line-height: 1.55; color: var(--cr-text); white-space: pre-wrap; word-break: break-word; max-height: 60vh; overflow: auto; }
+pre.cr-trace-detail { margin-top: 2px; }
+.cr-trace-meta { color: var(--cr-dim); margin-bottom: 6px; }
+.cr-trace-detail.bad { color: var(--cr-rose); }
+/* The trace's three views, switched in its header. */
+.cr-trace-views { display: inline-flex; gap: 4px; }
+.cr-trace-views + .cr-trace-x { margin-left: auto; }
+/* Waterfall: one run on a shared time axis. Fine vertical rules at every tick
+   run down the whole column, so a bar's start can be read against the axis
+   from any row; overlap is bars over the same stretch of it. */
+.cr-wf { display: flex; flex-direction: column; gap: 8px; flex: 1; min-height: 0; }
+.cr-wf-grow { flex: 1; }
+.cr-wf-run { flex: 0 1 320px; min-width: 0; font-family: var(--cr-mono); font-size: 11px; background: var(--cr-bg); color: var(--cr-text); border: 1px solid var(--cr-line-2); border-radius: 7px; padding: 5px 8px; }
+.cr-wf-legend { display: inline-flex; flex-wrap: wrap; gap: 12px; margin-left: auto; font-family: var(--cr-mono); font-size: 10px; color: var(--cr-dim); }
+.cr-wf-legend > span { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.cr-wf-legend .sw { width: 14px; height: 7px; border-radius: 2px; display: inline-block; }
+.cr-wf .sw.model, .cr-wf-row.model .cr-wf-span { background: var(--cr-cyan); }
+.cr-wf .sw.aux, .cr-wf-row.model.aux .cr-wf-span { background: rgba(var(--cr-cyan-rgb), .18); box-shadow: inset 0 0 0 1px var(--cr-cyan); }
+.cr-wf .sw.tool, .cr-wf-row.tool .cr-wf-span { background: var(--cr-lime); }
+.cr-wf .sw.failed, .cr-wf-row.tool.failed .cr-wf-span { background: var(--cr-rose); }
+.cr-wf .sw.lint { width: 7px; background: var(--cr-rose); transform: rotate(45deg); }
+.cr-wf-body { flex: 1; min-height: 0; overflow: auto; border: 1px solid var(--cr-line); border-radius: 8px; background: var(--cr-bg); padding: 0 0 6px; }
+.cr-wf-row { display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: center; min-height: 19px; padding: 0 10px; font-family: var(--cr-mono); font-size: 10.5px; color: var(--cr-dim); cursor: pointer; }
+.cr-wf-row:not(.head):hover { background: var(--cr-panel-2); }
+.cr-wf-row.sel { background: rgba(var(--cr-cyan-rgb), .08); }
+.cr-wf-row.head { position: sticky; top: 0; z-index: 2; cursor: default; min-height: 24px; background: var(--cr-bg); border-bottom: 1px solid var(--cr-line); color: var(--cr-mute); font-size: 9px; letter-spacing: .06em; text-transform: uppercase; margin-bottom: 3px; }
+.cr-wf-label { display: flex; align-items: baseline; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; padding-right: 10px; }
+.cr-wf-label b { font-weight: 500; color: var(--cr-text); overflow: hidden; text-overflow: ellipsis; }
+.cr-wf-row.model.aux .cr-wf-label b { color: var(--cr-dim); }
+.cr-wf-row.tool .cr-wf-label b { padding-left: 12px; }
+.cr-wf-row.failed .cr-wf-label b, .cr-wf-row.lint .cr-wf-label b { color: var(--cr-rose); }
+.cr-wf-label i { font-style: normal; color: var(--cr-mute); }
+.cr-wf-par { font-style: normal; font-size: 9.5px; color: var(--cr-cyan); border: 1px solid rgba(var(--cr-cyan-rgb), .45); border-radius: 3px; padding: 0 3px; line-height: 1.3; }
+.cr-wf-legend .cr-wf-par { padding: 0 3px; }
+.cr-wf-track { position: relative; align-self: stretch; min-height: 19px;
+  background: linear-gradient(90deg, var(--cr-line) 1px, transparent 1px) 0 0 / var(--wf-step) 100% repeat-x; }
+.cr-wf-row.head .cr-wf-track { background: none; }
+.cr-wf-tick { position: absolute; bottom: 4px; transform: translateX(-1px); padding-left: 3px; border-left: 1px solid var(--cr-line-2); white-space: nowrap; text-transform: none; letter-spacing: 0; }
+.cr-wf-span { position: absolute; top: 5px; height: 9px; min-width: 2px; border-radius: 2px; }
+.cr-wf-row.linted .cr-wf-span { box-shadow: 0 0 0 1.5px var(--cr-rose); }
+.cr-wf-row.open .cr-wf-span { background-image: repeating-linear-gradient(90deg, transparent 0 4px, rgba(255,255,255,.55) 4px 6px); }
+.cr-wf-row.derived .cr-wf-span { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.cr-wf-row.sel .cr-wf-span { outline: 1px solid var(--cr-text); outline-offset: 1px; }
+.cr-wf-mark { position: absolute; top: 5px; width: 9px; height: 9px; margin-left: -4.5px; background: var(--cr-rose); transform: rotate(45deg); }
+.cr-wf-dur { position: absolute; top: 2px; font-size: 9.5px; color: var(--cr-dim); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.cr-wf-detail { max-height: 38vh; overflow: auto; }
+.cr-wf-detail .cr-trace-detail { margin: 0 0 6px; max-height: none; }
+/* Per-tool figures across every trace. */
+.cr-ts-sum { margin-left: auto; font-family: var(--cr-mono); font-size: 10.5px; color: var(--cr-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cr-ts-sum b { color: var(--cr-text); font-weight: 600; }
+.cr-ts-sum b.rose { color: var(--cr-rose); }
+.cr-trace-bar .cr-tag { margin-left: 0; }
+.cr-ts { padding: 0 8px 6px; }
+.cr-ts .cr-table th { cursor: pointer; user-select: none; background: var(--cr-bg); padding-top: 8px; }
+.cr-ts .cr-table th.on { color: var(--cr-text); }
+.cr-ts .cr-table th.num { text-align: right; }
+.cr-ts .cr-table td.name { color: var(--cr-text); }
+.cr-ts .cr-table tr.bad td.rate, .cr-ts .cr-table tr.bad td.name { color: var(--cr-rose); }
+.cr-ts .cr-table td.when { color: var(--cr-dim); }
+.cr-ts .cr-table tbody tr:hover td { background: var(--cr-panel-2); }
+.cr-ts .cr-note { padding: 14px 4px; }
+.cr-msg { padding: 6px 0; border-top: 1px solid var(--cr-line); }
+.cr-msg:first-of-type { border-top: none; }
+.cr-msg pre { margin: 2px 0 0; white-space: pre-wrap; word-break: break-word; font: inherit; }
+.cr-role { font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--cr-mute); }
+.cr-msg.user .cr-role { color: var(--cr-cyan); }
+.cr-msg.assistant .cr-role { color: var(--cr-lime); }
+.cr-msg.tool .cr-role { color: var(--cr-amber); }
+.cr-call { color: var(--cr-dim); }
+.cr-msg.answer .cr-role { color: var(--cr-lime); font-weight: 600; }
+.cr-reasoning { color: var(--cr-mute); font-style: italic; }
+
+/* ---------------------------------------------------------------------------
+   AIGUI `ui` blocks (@ai-gui/plugin-ui).
+
+   The plugin mounts semantic DOM and injects a small stylesheet of its own at
+   runtime: layout attributes (data-aigui-ui-stack / -grid, data-gap, data-align)
+   plus a few appearance rules. Those land in <head> after this file loads, so
+   at equal specificity they win — hence the doubled
+   [data-aigui-ui][data-aigui-ui], which outranks the plugin's own
+   `[data-aigui-ui] th` without resorting to !important.
+
+   The tone and error colours are the exception: since 0.35.0 the plugin reads
+   them from three custom properties, so they are set rather than overridden.
+   That is the documented seam, it survives whatever the plugin does to those
+   rules next, and it needs no specificity trick.
+
+   Everything is written against the shadcn tokens above so both themes follow
+   the existing toggle with no second palette to keep in sync.
+--------------------------------------------------------------------------- */
+[data-aigui-ui] {
+  margin: .5rem 0; font-size: 13.5px; line-height: 1.6;
+  /* Establishes the container the width query below asks about. These blocks
+     render in the transcript and in the narrower side panel, and a media query
+     would only ever see the window. */
+  container-type: inline-size;
+}
+/* Only the critical colour is pulled onto the app's palette, because
+   --destructive is the one of the three this app actually defines, and it is
+   defined per theme. Positive and warning are left to the plugin, whose own
+   values already follow the theme it is told about — overriding them with a
+   single hex would be the light-theme-only bug this replaced.
+
+   No specificity trick needed: since 0.35.1 the plugin declares its defaults
+   inside :where(), so writing the property at all wins. */
+[data-aigui-ui] { --aigui-ui-critical: var(--destructive); }
+[data-aigui-ui] > * + * { margin-top: .75rem; }
+
+/* A block that is still streaming has no content yet. Without a height it
+   collapses to nothing and the reply appears to skip a beat. */
+[data-aigui-block-loading][data-block-type="ui"] {
+  min-height: 2.5rem; border-radius: var(--radius-sm);
+  background: linear-gradient(90deg, var(--secondary), var(--muted), var(--secondary));
+  background-size: 200% 100%; animation: aigui-ui-shimmer 1.4s linear infinite;
+}
+@keyframes aigui-ui-shimmer { to { background-position: -200% 0; } }
+
+[data-aigui-ui][data-aigui-ui] :is(h1, h2, h3, h4, h5, h6) {
+  margin: 0; font-weight: 650; line-height: 1.3; color: var(--foreground);
+}
+[data-aigui-ui][data-aigui-ui] h1 { font-size: 1.25rem; }
+[data-aigui-ui][data-aigui-ui] h2 { font-size: 1.1rem; }
+[data-aigui-ui][data-aigui-ui] :is(h3, h4, h5, h6) { font-size: 1rem; }
+[data-aigui-ui][data-aigui-ui] p { margin: 0; color: var(--foreground); }
+/* The tone colours come from the plugin's own tokens, but they have to be
+   restated here: the rule above is more specific than the plugin's
+   `[data-tone="critical"]` and would otherwise paint every tone as body text. */
+[data-aigui-ui][data-aigui-ui] [data-tone="muted"] { color: var(--muted-foreground); }
+[data-aigui-ui][data-aigui-ui] [data-tone="positive"] { color: var(--aigui-ui-positive); }
+[data-aigui-ui][data-aigui-ui] [data-tone="warning"] { color: var(--aigui-ui-warning); }
+[data-aigui-ui][data-aigui-ui] [data-tone="critical"] { color: var(--aigui-ui-critical); }
+[data-aigui-ui][data-aigui-ui] hr {
+  margin: .25rem 0; border: 0; border-top: 1px solid var(--border-color);
+}
+
+[data-aigui-ui][data-aigui-ui] :is(ul, ol) { margin: 0; padding-inline-start: 1.35rem; }
+[data-aigui-ui][data-aigui-ui] li + li { margin-top: .25rem; }
+
+/* keyValue renders as a definition list: label column, value column. */
+[data-aigui-ui][data-aigui-ui] dl {
+  display: grid; grid-template-columns: minmax(6rem, max-content) 1fr;
+  gap: .35rem .9rem; margin: 0;
+}
+[data-aigui-ui][data-aigui-ui] dt { color: var(--muted-foreground); }
+[data-aigui-ui][data-aigui-ui] dd {
+  margin: 0; color: var(--foreground); font-variant-numeric: tabular-nums;
+}
+@container (max-width: 26rem) {
+  [data-aigui-ui][data-aigui-ui] dl { grid-template-columns: 1fr; gap: .1rem; }
+  [data-aigui-ui][data-aigui-ui] dd { margin-bottom: .4rem; }
+}
+
+/* A table can be wider than the transcript; it scrolls inside its own box
+   rather than making the whole message scroll sideways. */
+[data-aigui-ui][data-aigui-ui] table {
+  display: block; overflow-x: auto; width: 100%;
+  border-collapse: collapse; font-size: 13px;
+}
+[data-aigui-ui][data-aigui-ui] caption {
+  caption-side: top; text-align: left; padding: 0 0 .4rem;
+  color: var(--muted-foreground); font-size: 12px;
+}
+[data-aigui-ui][data-aigui-ui] :is(th, td) {
+  padding: .4rem .6rem; border: 1px solid var(--border-color); text-align: left;
+  white-space: nowrap;
+}
+[data-aigui-ui][data-aigui-ui] th { background: var(--secondary); font-weight: 600; }
+[data-aigui-ui][data-aigui-ui] td { font-variant-numeric: tabular-nums; }
+
+[data-aigui-ui][data-aigui-ui] [data-aigui-ui-form] {
+  display: flex; flex-direction: column; gap: .6rem;
+  padding: .85rem; border: 1px solid var(--border-color);
+  border-radius: var(--radius); background: var(--card);
+}
+[data-aigui-ui][data-aigui-ui] [data-aigui-ui-field] {
+  display: flex; flex-direction: column; gap: .3rem;
+}
+[data-aigui-ui][data-aigui-ui] label { color: var(--muted-foreground); font-size: 12px; }
+[data-aigui-ui][data-aigui-ui] :is(input, select, textarea) {
+  width: 100%; padding: .4rem .55rem; font: inherit; font-size: 13px;
+  color: var(--foreground); background: var(--background);
+  border: 1px solid var(--border-color); border-radius: var(--radius-sm);
+}
+[data-aigui-ui][data-aigui-ui] :is(input, select, textarea):focus-visible {
+  outline: 2px solid var(--ring); outline-offset: 1px; border-color: transparent;
+}
+[data-aigui-ui][data-aigui-ui] textarea { min-height: 4.5rem; resize: vertical; }
+
+/* A form's submit button carries no data attribute of its own — only
+   type="submit" — so it is named here too, or the one button in a block that
+   actually writes something is the one that looks like plain text. */
+[data-aigui-ui][data-aigui-ui] :is([data-aigui-ui-button], [data-aigui-ui-form] button[type="submit"]) {
+  align-self: flex-start; padding: .38rem .8rem; font: inherit; font-size: 13px;
+  font-weight: 550; border-radius: var(--radius-sm); cursor: pointer;
+  border: 1px solid var(--border-color); background: var(--secondary);
+  color: var(--secondary-foreground); transition: filter .15s, opacity .15s;
+}
+[data-aigui-ui][data-aigui-ui] :is([data-aigui-ui-button], [data-aigui-ui-form] button[type="submit"]):hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+[data-aigui-ui][data-aigui-ui] :is([data-aigui-ui-button], [data-aigui-ui-form] button[type="submit"]):disabled {
+  opacity: .55; cursor: default;
+}
+/* Submitting is the form's primary act, so it gets the primary colour. */
+[data-aigui-ui][data-aigui-ui] [data-aigui-ui-form] button[type="submit"] {
+  background: var(--primary); color: var(--primary-foreground); border-color: transparent;
+}
+[data-aigui-ui][data-aigui-ui] [data-aigui-ui-button="primary"] {
+  background: var(--primary); color: var(--primary-foreground); border-color: transparent;
+}
+[data-aigui-ui][data-aigui-ui] [data-aigui-ui-button="danger"] {
+  background: var(--destructive); color: var(--destructive-foreground); border-color: transparent;
+}
+
+/* The ways a block tells the reader something went wrong. A refusal is
+   information, so it is given a shape rather than left as a bare line: an
+   invalid document is the model's mistake, and a blank space sends the reader
+   looking for a bug in the app instead. Since 0.35.0 the refusal names the rule
+   that refused it, so this box has a sentence in it worth reading.
+
+   Colour comes from the custom properties set at the top — not from a rule
+   fighting the plugin's own. */
+[data-aigui-ui-invalid],
+[data-aigui-ui][data-aigui-ui] [data-aigui-ui-card-fallback] {
+  display: block; padding: .5rem .7rem; border: 1px dashed var(--border-color);
+  border-radius: var(--radius-sm); font-size: 12.5px;
+}
+[data-aigui-ui][data-aigui-ui] :is([data-aigui-ui-action-error], [data-aigui-ui-field-error]) {
+  color: var(--aigui-ui-critical); font-size: 12px;
+}
+
+/* ---------------- Toasts ---------------- */
+/* Notices published by the backend, drawn for whoever is looking at the page.
+   Bottom left: the scheduled-run toasts own the bottom right and carry a whole
+   answer with buttons on it, and two stacks growing into each other from one
+   corner is how a failure ends up hidden behind a report. Under the modal's
+   z-index for the same reason those are. */
+.toasts {
+  position: fixed; left: 18px; bottom: 18px; z-index: 90;
+  width: 330px; max-width: calc(100vw - 36px);
+  display: flex; flex-direction: column; gap: 8px;
+}
+.toast {
+  display: flex; align-items: flex-start; gap: 9px;
+  background: var(--bg-1); border: 1px solid var(--border-strong);
+  border-left-width: 3px; border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 10px 11px;
+  animation: toast-in 0.18s ease-out;
+}
+.toast-info    { border-left-color: var(--text-3); }
+.toast-success { border-left-color: var(--green, #3fb950); }
+.toast-warn    { border-left-color: var(--amber, #d29922); }
+.toast-error   { border-left-color: var(--red); }
+.toast-icon { flex: none; margin-top: 1px; color: var(--text-3); }
+.toast-success .toast-icon { color: var(--green, #3fb950); }
+.toast-warn .toast-icon { color: var(--amber, #d29922); }
+.toast-error .toast-icon { color: var(--red); }
+.toast-text { min-width: 0; flex: 1; }
+.toast-title { font-size: 12.5px; font-weight: 600; margin-bottom: 2px; }
+.toast-message {
+  font-size: 12.5px; line-height: 1.5; color: var(--text-2);
+  white-space: pre-wrap; word-break: break-word;
+  /* Long enough to be worth reading, short enough not to become a wall. The
+     full text is in the conversation the toast points at. */
+  display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
+}
+.toast-source {
+  display: flex; align-items: center; gap: 4px; margin-top: 5px;
+  font-size: 11px; color: var(--text-3);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.toast-close {
+  flex: none; background: none; border: 0; padding: 2px; cursor: pointer;
+  color: var(--text-3); border-radius: 4px; line-height: 0;
+}
+.toast-close:hover { color: var(--text-1); background: var(--bg-2); }
+.toast-clickable { cursor: pointer; }
+.toast-clickable:hover { border-color: var(--accent, var(--border-strong)); }
+
+/* Settings sections. The save button applies to all of them, so it stays in the
+   footer outside the tabs — a save that only covered the visible group would be
+   a trap, since every field is in one settings.json either way. */
+.settings-tabs {
+  display: flex; gap: 2px; padding: 0 var(--pad, 18px);
+  border-bottom: 1px solid var(--border); flex-wrap: wrap;
+}
+.settings-tab {
+  background: none; border: 0; border-bottom: 2px solid transparent;
+  padding: 9px 12px; margin-bottom: -1px; cursor: pointer;
+  font: inherit; font-size: 13px; color: var(--text-3);
+}
+.settings-tab:hover { color: var(--text-1); }
+.settings-tab.active { color: var(--text-1); border-bottom-color: var(--accent); }
+/* .card sets its own display, so the attribute alone would not hide it. */
+.card[hidden] { display: none; }
+
+/* External agents. Each CLI is one block rather than a table row: the version
+   string and the path are both long enough to need their own line on a phone,
+   and a table that reflows into unlabelled fragments is worse than a stack. */
+.ea-agents { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+.ea-agent {
+  background: var(--bg-2); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: 10px 12px;
+}
+/* A CLI that is not here is dimmed, not hidden: the list of four is the answer
+   to "what could I use", and a missing one is where the path override goes. */
+.ea-agent.missing { opacity: 0.62; }
+.ea-agent-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.ea-agent-name { font-size: 13px; font-weight: 600; color: var(--text-0); }
+.ea-agent-state { font-size: 11.5px; color: var(--text-2); }
+/* The dot repeats what the words already say. Colour alone would be the only
+   signal for anyone who cannot see it, which is why the state is spelled out
+   beside it. */
+.ea-dot {
+  width: 7px; height: 7px; border-radius: 50%; flex: none;
+  background: var(--text-3);
+}
+.ea-dot.on { background: var(--accent); }
+/* A path is one unbreakable token and ran straight out of the card. */
+.ea-agent-path {
+  font-family: var(--font-mono); font-size: 11px; color: var(--text-3);
+  margin-top: 4px; overflow-wrap: anywhere;
+}
+.ea-agent-overrides { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; margin-top: 8px; }
+.ea-roots { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; }
+.ea-root { display: flex; align-items: center; gap: 8px; }
+.ea-root .input { flex: 1; min-width: 0; }
+
+/* The emotion test buttons show the sprite the renderer will draw, rather than
+   an emoji the operating system draws — otherwise the button testing a face is
+   showing a different face than the one under test. */
+.em-sprite {
+  display: block; margin: 0 auto 4px;
+  background-repeat: no-repeat; background-position-x: 0;
+  image-rendering: pixelated;
+}
+
+/* ---------------- The pet ---------------- */
+/* A character loose in the window, opened from the avatar pill.
+ *
+ * The layer covers everything and catches nothing: pointer-events pass through
+ * it to the app, and only the character itself takes a click. An animal you
+ * cannot type through is a toy you switch off after a minute. */
+.pet-layer {
+  position: fixed; inset: 0; z-index: 60;
+  pointer-events: none;
+  overflow: hidden;
+}
+/* The actor is the thing that moves; the sprite inside it is the thing that
+   faces a direction. Two elements, because a speech bubble hanging off a
+   mirrored one would be written backwards. */
+.pet-actor { position: absolute; top: 0; left: 0; }
+.pet {
+  position: relative;
+  pointer-events: auto;
+  cursor: pointer;
+  background-repeat: no-repeat;
+  image-rendering: pixelated;
+  /* The sheet is two strips of four frames: standing, then walking. An
+     animation is a window travelling four frame-widths across one of them, and
+     what the character is doing picks which. steps(4) over exactly four widths
+     lands back where it started. The width comes from --pet-frame, set inline
+     from the same constant the walk uses, so the two cannot disagree. */
+  animation: pet-stand 1.4s steps(4) infinite;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.35));
+  transition: filter .2s ease;
+}
+@keyframes pet-stand {
+  from { background-position-x: 0; }
+  to   { background-position-x: calc(var(--pet-frame) * -4); }
+}
+@keyframes pet-walk {
+  from { background-position-x: calc(var(--pet-frame) * -4); }
+  to   { background-position-x: calc(var(--pet-frame) * -8); }
+}
+
+.pet.pet-walking { animation-name: pet-walk; animation-duration: .6s; }
+.pet.pet-thinking { animation-duration: 1.1s; }
+.pet.pet-waiting { animation-duration: 1.8s; }
+/* Waiting is on you, not on the agent — it should catch the eye rather than
+   settle. An error stops the character where it stands: a cheerful breathing
+   loop is the wrong thing to watch after something has gone wrong. */
+.pet.pet-waiting { filter: drop-shadow(0 0 6px var(--accent)); }
+.pet.pet-error { animation-play-state: paused; filter: drop-shadow(0 0 6px var(--red)); }
+
+/* Walking left is the same frames mirrored. The class is toggled by the walk
+   loop rather than rendered, for the same reason the position is written to the
+   element: sixty React renders a second to turn one sprite around. */
+.pet.pet-left { transform: scaleX(-1); }
+
+/* What it says when it has been sent somewhere. Above the character and
+   clipped to a couple of lines: it is a bubble, not a message pane, and the
+   backend already cuts the text to a sentence. */
+.pet-bubble {
+  position: absolute; left: 50%; bottom: calc(100% + 6px);
+  /* Undo whatever the character is doing with its own up-vector: on the
+     sphere the body turns with the surface, and a bubble that turned with it
+     would end up upside down on the far side. */
+  transform: translateX(-50%) rotate(calc(-1 * var(--pet-spin, 0deg)));
+  max-width: 240px; width: max-content;
+  padding: 5px 9px; border-radius: 9px;
+  background: var(--bg-2); color: var(--text-0);
+  border: 1px solid var(--border); box-shadow: 0 6px 18px rgba(0,0,0,.28);
+  font-size: 12px; line-height: 1.35; text-align: center;
+  pointer-events: none;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  animation: pet-say .18s ease-out;
+}
+@keyframes pet-say {
+  from { opacity: 0; transform: translate(-50%, 4px) rotate(calc(-1 * var(--pet-spin, 0deg))); }
+  to   { opacity: 1; transform: translateX(-50%) rotate(calc(-1 * var(--pet-spin, 0deg))); }
+}
+
+/* The pill that opens it, which is a button rather than a readout. */
+.pill-btn {
+  font: inherit; font-size: 11.5px; color: var(--text-2);
+  background: var(--bg-2); border: 1px solid var(--border);
+  border-radius: 999px; padding: 3px 10px; cursor: pointer;
+  display: inline-flex; align-items: center; gap: 5px;
+}
+.pill-btn:hover { color: var(--text-1); border-color: var(--border-strong); }
+.pill-btn.on { color: var(--text-0); border-color: var(--accent); background: var(--accent-soft); }
+
+/* ---------------- Saved dashboards ---------------- */
+/* The right rail holds two panels now, so it gets a tab strip. Icons only:
+   the rail is narrow, and a wrench and a grid are both unambiguous at 16px. */
+.panel-tabs {
+  display: flex; align-items: center; gap: 2px;
+  padding: 6px 8px; border-bottom: 1px solid var(--border);
+}
+.panel-tab {
+  display: grid; place-items: center;
+  width: 28px; height: 28px; padding: 0;
+  color: var(--text-3); background: transparent;
+  border: 1px solid transparent; border-radius: var(--radius-sm);
+}
+.panel-tab:hover { color: var(--text-1); background: var(--bg-2); }
+.panel-tab.active { color: var(--text-0); background: var(--bg-2); border-color: var(--border); }
+
+/* The saved-dashboard card in the side panel.
+ *
+ * Named dcard, not dash-card: the Dashboard *page* has had a .dash-card since
+ * long before this panel existed, and it is a column. Two rules of equal
+ * specificity meant the older one's flex-direction leaked through everything
+ * this block did not restate — the card laid its parts out vertically and the
+ * action buttons, carrying panel-toggle's negative margins, hung outside the
+ * card's rounded edge. A collision that only shows up in the properties you
+ * did not think to override is not worth winning; the name changed instead. */
+.dcard {
+  display: flex; align-items: stretch; gap: 4px;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--bg-1);
+}
+.dcard:hover { border-color: var(--border-strong); }
+.dcard-main {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px;
+  padding: 9px 11px; text-align: left;
+  background: transparent; border: none; color: inherit; font: inherit;
+}
+.dcard-name {
+  font-size: 13px; font-weight: 500; color: var(--text-0);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+
+.dcard-meta {
+  display: flex; align-items: center; gap: 5px;
+  font-size: 11.5px; color: var(--text-3);
+}
+.dash-cron { display: inline-flex; align-items: center; color: var(--accent); }
+.dcard-err { font-size: 11.5px; color: var(--red); }
+/* Refresh and delete side by side, not stacked. Two icons in a column beside a
+   two-line card read as a scrollbar; in a row they read as what they are. */
+.dcard-actions {
+  display: flex; align-items: center; justify-content: flex-end; gap: 2px;
+  padding-right: 8px; flex: none;
+}
+/* panel-toggle.inline pulls itself outward by 4px so it can sit flush in a
+   panel header. Inside a card that is exactly how an icon ends up outside the
+   border. */
+.dcard-actions .panel-toggle.inline { margin: 0; }
+
+/* The name is editable in place: renaming is the only edit a dashboard has,
+   and a field that looks like a heading is less machinery than a dialog. */
+.dash-name-input {
+  flex: 1; min-width: 0;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--text-0);
+  background: transparent; border: 1px solid transparent;
+  border-radius: var(--radius-sm); padding: 3px 6px;
+}
+.dash-name-input:hover { border-color: var(--border); }
+.dash-name-input:focus { border-color: var(--accent); outline: none; background: var(--bg-2); }
+
+.dash-detail { flex: 1; overflow-y: auto; padding: 12px; }
+/* Before the numbers, never after. A wall of prices carries no clue in itself
+   about which day it is a picture of. */
+.dash-age {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--text-3); margin-bottom: 10px;
+}
+.dash-error {
+  font-size: 12px; color: var(--red); margin-bottom: 10px;
+  padding: 7px 10px; border-radius: var(--radius-sm);
+  background: rgba(240, 85, 107, 0.08);
+  border: 1px solid rgba(240, 85, 107, 0.28);
+}
+.dash-foot {
+  margin-top: 20px; padding: 18px 20px; border: 1px solid var(--border);
+  border-radius: 14px; background: var(--bg-1);
+  display: flex; flex-direction: column; gap: 0;
+}
+.dash-foot-label { font-size: 11px; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.6px; }
+.dash-prompt {
+  font-size: 12.5px; color: var(--text-2); line-height: 1.5;
+  padding: 8px 10px; border-radius: var(--radius-sm);
+  background: var(--bg-2); border: 1px solid var(--border);
+}
+
+/* Dragging the side panel wider. On the border itself, and wider than the
+   border so it can actually be grabbed — a 1px target is a target nobody hits. */
+.trace-panel { position: relative; }
+.panel-resizer {
+  position: absolute; left: -3px; top: 0; bottom: 0; width: 7px;
+  cursor: col-resize; z-index: 3;
+}
+.panel-resizer:hover, .panel-resizer:active { background: var(--accent); opacity: 0.5; }
+
+/* A dashboard with the window to itself. A twelve-column data wall in a
+   three-hundred-pixel panel is a column of squeezed cards; this is the same
+   source, given room. */
+.dash-full {
+  position: fixed; inset: 0; z-index: 80;
+  display: flex; flex-direction: column;
+  background: #f5f6f8;
+  color: var(--text-0); isolation: isolate; min-width: 0;
+}
+html[data-theme="dark"] .dash-full { background: #181b20; }
+.dash-full-bar {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px 24px; min-height: 60px; flex: none; border-bottom: 1px solid var(--border);
+  background: rgb(255, 255, 255);
+}
+html[data-theme="dark"] .dash-full-bar { background: #20242a; }
+body.desktop-shell .dash-full-bar { padding-left: 112px; --wails-draggable: drag; }
+.dash-full-bar button { --wails-draggable: no-drag; flex: none; width: 36px; height: 36px; border-radius: 10px; }
+.dash-full-name { font-size: 15px; font-weight: 600; color: var(--text-0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.dash-full-age {
+  flex: 1; display: flex; align-items: center; gap: 6px;
+  font-size: 11.5px; color: var(--text-3);
+}
+.dash-full-body { flex: 1; min-height: 0; overflow-y: auto; padding: 28px; }
+.dash-full-body > .ai-response { max-width: 1680px; margin: 0 auto; }
+.dash-full-body .md > p { color: var(--text-2); font-size: 13px; line-height: 1.7; }
+@media (max-width: 640px) { .dash-full-bar { flex-wrap: wrap; gap: 8px; } .dash-full-age { font-size: 11px; } }
+
+/* A block the renderer refused.
+ *
+ * Every AIGUI plugin refuses a block it cannot trust and says why, and the
+ * reason is worth reading: it is the difference between "the app is broken" and
+ * "the model wrote a 54-character caption into a field that takes 40".
+ *
+ * Seven plugins used to paint that box with `background: currentColor` — the
+ * box in the very colour of its own text — so the message was legible only
+ * through the aria-label and showed on screen as an unexplained slab. Fixed
+ * upstream in 0.36.1, where the defaults also became :where() so this file wins
+ * without a fight. Kept here because the app has its own error styling and a
+ * refused block should look like every other failure in the window.
+ *
+ * The selectors stay doubled anyway: plugin CSS is injected at runtime and
+ * takes every tie on order, so a host override that means it wins on
+ * specificity or not at all. */
+[data-aigui-bigscreen-error][data-aigui-bigscreen-error],
+[data-aigui-chart-error][data-aigui-chart-error],
+[data-aigui-mermaid-error][data-aigui-mermaid-error],
+[data-aigui-async-error][data-aigui-async-error],
+[data-aigui-ui-action-error][data-aigui-ui-action-error],
+[data-aigui-ui-field-error][data-aigui-ui-field-error] {
+  display: block;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(240, 85, 107, 0.08);
+  border: 1px solid rgba(240, 85, 107, 0.28);
+  color: var(--red);
+  opacity: 1;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+/* Named, so the string is a reason rather than a riddle. */
+[data-aigui-bigscreen-error]::before { content: "bigscreen block refused: "; opacity: 0.75; }
+[data-aigui-chart-error]::before { content: "chart block refused: "; opacity: 0.75; }
+[data-aigui-mermaid-error]::before { content: "diagram refused: "; opacity: 0.75; }
+
