@@ -224,7 +224,7 @@ export function Text({ value, onChange, placeholder, mono, type = "text", width,
 }) {
   return (
     <input
-      className={`st-in${mono ? " mono" : ""}${width ? " fixed" : ""}`}
+      className={`st-in${mono ? " mono" : ""}${width ? " st-fixed" : ""}`}
       type={type}
       value={value}
       placeholder={placeholder ? translate(placeholder) : undefined}

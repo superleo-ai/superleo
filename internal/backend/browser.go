@@ -402,7 +402,7 @@ func (b *browserRuntime) streamInfo() (string, bool, error) {
 	cmd := exec.CommandContext(ctx, b.bin, "stream", "status", "--json")
 	cmd.Env = os.Environ()
 	for k, v := range b.env {
-		if k == "AGENT_BROWSER_AUTO_CONNECT" || k == "AGENT_BROWSER_PIN_TAB" {
+		if k == "AGENT_BROWSER_AUTO_CONNECT" || k == "AGENT_BROWSER_PIN_TAB" || k == "AGENT_BROWSER_CDP" {
 			continue
 		}
 		cmd.Env = append(cmd.Env, k+"="+v)
