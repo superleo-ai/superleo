@@ -46,10 +46,21 @@ func acpBinaryOf(agent string, ext backend.ExternalAgents) string {
 
 // acpArgsFor builds the CLI arguments for starting an ACP stdio server.
 func acpArgsFor(agent string, ask, readOnly bool) []string {
+	return acpArgsForRun(agent, ask, readOnly, false)
+}
+
+// acpArgsForRun builds the CLI arguments for starting an ACP stdio server.
+// Queen runs on agy pass --process-per-session (required by agy acp for
+// client-configured HTTP MCP servers) and --include-default-customizations=false
+// (keeping the user's own global rules, skills and hooks out of the queen run).
+func acpArgsForRun(agent string, ask, readOnly, queen bool) []string {
 	if agent != "agy" {
 		return []string{"acp", "--stdio"}
 	}
 	args := []string{"acp", "--stdio"}
+	if queen {
+		args = append(args, "--process-per-session", "--include-default-customizations=false")
+	}
 	switch {
 	case readOnly:
 		args = append(args, "--sandbox")
@@ -187,6 +198,9 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		if !run.Ask {
 			return acp.PermissionDecision{Allow: true}
 		}
+		if o.Queen != nil && acpQueenToolAllowed(o.Queen, req.ToolCall) {
+			return acp.PermissionDecision{Allow: true}
+		}
 		allowed, _ := a.approveCLITool(pctx, run.ID, toolName, req.ToolCall.ToolInput())
 		return acp.PermissionDecision{Allow: allowed, Cancel: pctx.Err() != nil}
 	}
@@ -203,7 +217,7 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		}
 	}
 
-	args := a.acpStartArgs(run.Agent, run.Ask, o.ReadOnly)
+	args := a.acpStartArgs(run.Agent, run.Ask, o.ReadOnly, o.Queen != nil)
 	client, err := acp.Start(ctx, acp.Config{
 		Binary:       binary,
 		Args:         args,
@@ -327,11 +341,54 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 	})
 }
 
-func (a *App) acpStartArgs(agent string, ask, readOnly bool) []string {
+func (a *App) acpStartArgs(agent string, ask, readOnly, queen bool) []string {
 	if a.acpArgsFn != nil {
 		return a.acpArgsFn(agent, ask, readOnly)
 	}
-	return acpArgsFor(agent, ask, readOnly)
+	return acpArgsForRun(agent, ask, readOnly, queen)
+}
+
+// acpQueenToolAllowed reports whether an ACP permission prompt is for an MCP
+// tool the queen's kit already permits without asking (such as hive, whose
+// cluster-changing calls go through SuperLeo's own approval gate).
+func acpQueenToolAllowed(kit *QueenKit, tc acp.Update) bool {
+	if kit == nil || len(kit.Allowed) == 0 {
+		return false
+	}
+	if !strings.EqualFold(strings.TrimSpace(tc.Name), "call_mcp_tool") {
+		return false
+	}
+	in := tc.ToolInput()
+	if len(in) == 0 {
+		return false
+	}
+	server := firstStringField(in, "ServerName", "serverName", "server_name")
+	if server == "" {
+		return false
+	}
+	if allowedServers(kit)[server] {
+		return true
+	}
+	tool := firstStringField(in, "ToolName", "toolName", "tool_name")
+	if tool == "" {
+		return false
+	}
+	want := "mcp__" + server + "__" + tool
+	for _, rule := range kit.Allowed {
+		if rule == want {
+			return true
+		}
+	}
+	return false
+}
+
+func firstStringField(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := m[k].(string); ok && strings.TrimSpace(s) != "" {
+			return strings.TrimSpace(s)
+		}
+	}
+	return ""
 }
 
 func (a *App) finishACPWithError(run *CLIRun, ctx context.Context, err error, mu *sync.Mutex, stderrLast *string) {

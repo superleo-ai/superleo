@@ -11,6 +11,10 @@ package app
 //     running superleo-cchook --cli codex. Codex runs a new hook only once the
 //     person has trusted it (/hooks in codex); until then codex is seen by
 //     its processes.
+//   - agy: a named "superleo" entry in ~/.gemini/config/hooks.json
+//     (Antigravity's hook shape), running superleo hook --cli agy for
+//     SessionStart/Stop (phone push + Stop continuation) and
+//     superleo-cchook --cli agy for PreInvocation/PreToolUse/PostToolUse.
 //
 // Each install only adds or replaces SuperLeo's own file or entries: other
 // plugins, extensions, hooks and config are left as they were, and a file
@@ -287,12 +291,131 @@ func installCodexHooks(home, bin, slim string) ([]string, error) {
 	return added, nil
 }
 
+// agyConfigDir is Antigravity CLI's global customization directory.
+func agyConfigDir() string {
+	if d := strings.TrimSpace(os.Getenv("AGY_CONFIG_DIR")); d != "" {
+		return expandTilde(d)
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(h, ".gemini", "config")
+}
+
+// agyHookHandler is one command handler in Antigravity's hooks.json.
+type agyHookHandler struct {
+	Type    string `json:"type"`
+	Command string `json:"command"`
+	Timeout int    `json:"timeout,omitempty"`
+}
+
+// agyToolHookGroup is one matcher-wrapped handler list (PreToolUse, PostToolUse).
+type agyToolHookGroup struct {
+	Matcher string           `json:"matcher"`
+	Hooks   []agyHookHandler `json:"hooks"`
+}
+
+// agyHookSpec is SuperLeo's named entry in Antigravity's hooks.json.
+type agyHookSpec struct {
+	SessionStart  []agyHookHandler   `json:"SessionStart"`
+	PreInvocation []agyHookHandler   `json:"PreInvocation"`
+	PreToolUse    []agyToolHookGroup `json:"PreToolUse"`
+	PostToolUse   []agyToolHookGroup `json:"PostToolUse"`
+	Stop          []agyHookHandler   `json:"Stop"`
+}
+
+func agyHookCommand(bin, slim, event string, useSlim bool) string {
+	if useSlim && slim != "" {
+		return hookQuote(slim) + " --cli agy " + event
+	}
+	return hookQuote(bin) + " hook --cli agy " + event
+}
+
+// mergeAgyHooks inserts or updates the "superleo" entry in Antigravity's
+// hooks.json, leaving every other named hook untouched and in order.
+func mergeAgyHooks(content []byte, bin, slim string) ([]byte, bool, error) {
+	if len(bytes.TrimSpace(content)) == 0 {
+		content = []byte("{}")
+	}
+	top, err := readObject(content)
+	if err != nil {
+		return nil, false, fmt.Errorf("hooks.json is not a JSON object: %w", err)
+	}
+	spec := agyHookSpec{
+		SessionStart: []agyHookHandler{{
+			Type: "command", Command: agyHookCommand(bin, slim, "SessionStart", false), Timeout: 5,
+		}},
+		PreInvocation: []agyHookHandler{{
+			Type: "command", Command: agyHookCommand(bin, slim, "PreInvocation", true), Timeout: 2,
+		}},
+		PreToolUse: []agyToolHookGroup{{
+			Matcher: "*",
+			Hooks: []agyHookHandler{{
+				Type: "command", Command: agyHookCommand(bin, slim, "PreToolUse", true), Timeout: 2,
+			}},
+		}},
+		PostToolUse: []agyToolHookGroup{{
+			Matcher: "*",
+			Hooks: []agyHookHandler{{
+				Type: "command", Command: agyHookCommand(bin, slim, "PostToolUse", true), Timeout: 2,
+			}},
+		}},
+		Stop: []agyHookHandler{{
+			Type: "command", Command: agyHookCommand(bin, slim, "Stop", false), Timeout: 5,
+		}},
+	}
+	wantVal := marshalPlain(spec)
+	idx := -1
+	for i, f := range top {
+		if f.Key == "superleo" {
+			idx = i
+			var cur agyHookSpec
+			if json.Unmarshal(f.Val, &cur) == nil && bytes.Equal(marshalPlain(cur), wantVal) {
+				return content, false, nil
+			}
+			break
+		}
+	}
+	if idx < 0 {
+		top = append(top, jsonField{Key: "superleo", Val: wantVal})
+	} else {
+		top[idx].Val = wantVal
+	}
+	var out bytes.Buffer
+	if err := json.Indent(&out, writeObject(top), "", "  "); err != nil {
+		return nil, false, err
+	}
+	out.WriteByte('\n')
+	return out.Bytes(), true, nil
+}
+
+// installAgyHooks merges SuperLeo's hooks into Antigravity's hooks.json.
+func installAgyHooks(dir, bin, slim string) (bool, error) {
+	path := filepath.Join(dir, "hooks.json")
+	if real, err := filepath.EvalSymlinks(path); err == nil {
+		path = real
+	}
+	old, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return false, err
+	}
+	next, changed, err := mergeAgyHooks(old, bin, slim)
+	if err != nil {
+		return false, fmt.Errorf("%s: %w", path, err)
+	}
+	if !changed {
+		return false, nil
+	}
+	return writeKept(path, next)
+}
+
 // cliHookTargets are where the CLI hooks go; the tests point them at a
 // temp dir.
 type cliHookTargets struct {
-	Opencode, Pi, Codex string // config dirs; "" skips one
-	Bin, Slim           string // superleo and superleo-cchook
-	Socket              string // this node's hook socket
+	Opencode, Pi, Codex, Agy string // config dirs; "" skips one
+	Bin, Slim                string // superleo and superleo-cchook
+	Socket                   string // this node's hook socket
 }
 
 // defaultCLIHookTargets are this machine's CLIs that are set up here.
@@ -306,6 +429,9 @@ func defaultCLIHookTargets(bin string) cliHookTargets {
 	}
 	if d := codexHome(); d != "" && cliHere(d, "codex") && bin != "" {
 		t.Codex = d
+	}
+	if d := agyConfigDir(); d != "" && cliHere(d, "agy") && bin != "" {
+		t.Agy = d
 	}
 	return t
 }
@@ -333,6 +459,13 @@ func installCLIHooks(t cliHookTargets) ([]string, []error) {
 			errs = append(errs, fmt.Errorf("codex: %w", err))
 		} else if len(added) > 0 {
 			done = append(done, "codex hooks "+strings.Join(added, ", ")+" in "+filepath.Join(t.Codex, "hooks.json")+" (trust them once with /hooks in codex)")
+		}
+	}
+	if t.Agy != "" {
+		if ok, err := installAgyHooks(t.Agy, t.Bin, t.Slim); err != nil {
+			errs = append(errs, fmt.Errorf("agy: %w", err))
+		} else if ok {
+			done = append(done, "agy hooks in "+filepath.Join(t.Agy, "hooks.json"))
 		}
 	}
 	return done, errs

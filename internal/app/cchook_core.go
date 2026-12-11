@@ -33,6 +33,7 @@ import (
 // screens list it.
 type CCSession struct {
 	Agent   string    `json:"agent"`
+	CLI     string    `json:"cli,omitempty"`
 	Session string    `json:"session"`
 	Host    string    `json:"host,omitempty"`
 	Project string    `json:"project,omitempty"`
@@ -95,6 +96,9 @@ func (c *ccCore) note(agent string, r ccReport, now time.Time) (prevText, lastRa
 		return prevText, lastRaised
 	}
 	s.At = now
+	if c := cliName(r.CLI); c != "" {
+		s.CLI = c
+	}
 	if r.Host != "" {
 		s.Host = r.Host
 	}
@@ -150,7 +154,7 @@ func ccShouldNotify(r ccReport, coreAway bool, lastRaised string) bool {
 	}
 	switch r.Event {
 	case "Stop":
-		return !r.Resumed // a parked answer was handed back: the turn goes on
+		return !r.Resumed && r.Kind != "user_canceled" // a parked answer was handed back, or the person hit cancel at the keyboard
 	case "StopFailure":
 		return true
 	case "Notification":
@@ -173,10 +177,17 @@ func ccNotice(agent string, r ccReport, prevText string, now time.Time) backend.
 	if machine == "" {
 		machine = r.Host
 	}
+	cli := cliName(r.CLI)
+	source := "claude-code"
+	title := ccTitle(machine, r.Cwd)
+	if cli != "" && cli != "claude" {
+		source = cli
+		title = ccTitleFor(cli, machine, r.Cwd)
+	}
 	n := backend.Notice{
 		Level:    backend.LevelInfo,
-		Title:    ccTitle(machine, r.Cwd),
-		Source:   "claude-code",
+		Title:    title,
+		Source:   source,
 		Key:      "cc:" + r.Session,
 		Kind:     backend.KindInfo, // not a brief: the home card for the day's brief is not where a terminal turn goes
 		At:       now.Local().Format(time.RFC3339),

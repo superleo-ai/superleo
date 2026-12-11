@@ -376,10 +376,20 @@ func (c *ccCore) permAsking(agent, session string, now time.Time) bool {
 	return ok && now.Sub(at) < ccPermQuiet
 }
 
-// ccTitle is how a terminal session is named on the phone:
+// ccTitle is how a Claude Code terminal session is named on the phone:
 // "claude · mac · superleo".
 func ccTitle(machine, cwd string) string {
-	parts := []string{"claude"}
+	return ccTitleFor("claude", machine, cwd)
+}
+
+// ccTitleFor formats a terminal session title for any relayed CLI:
+// "<cli> · <machine> · <project>".
+func ccTitleFor(cli, machine, cwd string) string {
+	label := strings.TrimSpace(cli)
+	if label == "" {
+		label = "claude"
+	}
+	parts := []string{label}
 	if machine != "" {
 		parts = append(parts, machine)
 	}

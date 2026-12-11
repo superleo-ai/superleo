@@ -182,7 +182,9 @@ func (c *Client) NewSession(ctx context.Context, p NewSessionParams) (SessionRes
 	}
 	if s := strings.TrimSpace(p.AppendSystemPrompt); s != "" {
 		params["_meta"] = map[string]any{
-			"systemPrompt": map[string]any{"append": s},
+			"antigravity": map[string]any{
+				"systemPrompt": map[string]any{"append": s},
+			},
 		}
 	}
 	var out SessionResult
@@ -203,7 +205,9 @@ func (c *Client) LoadSession(ctx context.Context, p LoadSessionParams) (SessionR
 	}
 	if s := strings.TrimSpace(p.AppendSystemPrompt); s != "" {
 		params["_meta"] = map[string]any{
-			"systemPrompt": map[string]any{"append": s},
+			"antigravity": map[string]any{
+				"systemPrompt": map[string]any{"append": s},
+			},
 		}
 	}
 	var out SessionResult

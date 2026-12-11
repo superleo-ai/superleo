@@ -216,9 +216,15 @@ func HookMain(argv []string) {
 	if os.Getenv("SUPERLEO_CLI_RUN") != "" {
 		return
 	}
+	// `superleo hook --cli agy <Event>`: Antigravity CLI hooks (camelCase
+	// payload, full phone push + Stop continuation relay).
 	// `superleo hook --cli codex <Event>`: another CLI's hooks, in Claude
 	// Code's shape; they only move that CLI's activity record.
 	if len(argv) >= 2 && argv[0] == "--cli" {
+		if cliName(argv[1]) == "agy" {
+			agyHook(argv[2:])
+			return
+		}
 		cliHook(argv[1], argv[2:])
 		return
 	}

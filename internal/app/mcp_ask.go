@@ -232,7 +232,11 @@ func (a *App) askerIsQueenEngine(caller string) bool {
 	if len(on) == 0 || on[0] == backend.QueenEngineSuperLeo {
 		return false
 	}
-	return strings.Contains(caller, strings.ToLower(engineCLI(on[0])))
+	cli := strings.ToLower(engineCLI(on[0]))
+	if strings.Contains(caller, cli) {
+		return true
+	}
+	return cli == "agy" && strings.Contains(caller, "antigravity")
 }
 
 // ask runs one superleo_ask. progress, when not nil, is told what the turn is

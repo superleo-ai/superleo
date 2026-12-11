@@ -6,11 +6,13 @@ import (
 	"os"
 	"os/exec"
 	"os/user"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/liliang-cn/superleo/internal/acp"
 	"github.com/liliang-cn/superleo/internal/backend"
 )
 
@@ -93,6 +95,34 @@ func TestHelperAppACPServer(t *testing.T) {
 				if strings.Contains(prompt, "HANG") {
 					<-cancelCh
 					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{"stopReason": "cancelled"}})
+					return
+				}
+				if strings.Contains(prompt, "ASK_HIVE_MCP") {
+					send(map[string]any{
+						"jsonrpc": "2.0", "id": "perm-hive", "method": "session/request_permission",
+						"params": map[string]any{
+							"sessionId": p.SessionID,
+							"toolCall": map[string]any{
+								"toolCallId": "c-hive", "name": "call_mcp_tool", "title": "MCP Tool superleo_hive_members",
+								"kind": "execute", "rawInput": map[string]any{"ServerName": "hive", "ToolName": "superleo_hive_members", "Arguments": map[string]any{}},
+							},
+							"options": []map[string]any{
+								{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+								{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+							},
+						},
+					})
+					opt := <-permCh
+					send(map[string]any{
+						"jsonrpc": "2.0", "method": "session/update",
+						"params": map[string]any{"sessionId": p.SessionID, "update": map[string]any{
+							"sessionUpdate": "agent_message_chunk",
+							"content":       map[string]any{"type": "text", "text": "hive=" + opt},
+						}},
+					})
+					send(map[string]any{"jsonrpc": "2.0", "id": id, "result": map[string]any{
+						"stopReason": "end_turn", "usage": map[string]any{"inputTokens": 20, "outputTokens": 5},
+					}})
 					return
 				}
 				if strings.Contains(prompt, "ASK_TOOL") {
@@ -297,6 +327,87 @@ func TestACPMCPServersFromKit(t *testing.T) {
 	}
 	if got[1].Name != "local" || got[1].Command != "/usr/local/bin/mcp-tool" || len(got[1].Env) != 1 || got[1].Env[0].Value != "tok-123" {
 		t.Fatalf("local server: %+v", got[1])
+	}
+}
+
+func TestACPArgsForQueen(t *testing.T) {
+	queenArgs := acpArgsForRun("agy", true, false, true)
+	for _, want := range []string{"acp", "--stdio", "--process-per-session", "--include-default-customizations=false"} {
+		if !slices.Contains(queenArgs, want) {
+			t.Fatalf("queen args %v missing %q", queenArgs, want)
+		}
+	}
+	if slices.Contains(queenArgs, "--dangerously-skip-permissions") {
+		t.Fatalf("attended queen args should not bypass permissions: %v", queenArgs)
+	}
+	workerArgs := acpArgsForRun("agy", false, false, false)
+	if slices.Contains(workerArgs, "--process-per-session") || slices.Contains(workerArgs, "--include-default-customizations=false") {
+		t.Fatalf("worker args should not force queen isolation flags: %v", workerArgs)
+	}
+	if !slices.Contains(workerArgs, "--dangerously-skip-permissions") {
+		t.Fatalf("unattended worker args missing bypass flag: %v", workerArgs)
+	}
+}
+
+func TestACPQueenToolAllowed(t *testing.T) {
+	kit := &QueenKit{Allowed: []string{"mcp__hive", "mcp__noted__create_note"}}
+	cases := []struct {
+		name string
+		tc   acp.Update
+		want bool
+	}{
+		{
+			name: "allowed server wildcard",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "hive", "ToolName": "superleo_hive_members"}},
+			want: true,
+		},
+		{
+			name: "allowed exact tool",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "noted", "ToolName": "create_note"}},
+			want: true,
+		},
+		{
+			name: "disallowed tool on partially allowed server",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "noted", "ToolName": "delete_note"}},
+			want: false,
+		},
+		{
+			name: "other mcp server",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "github", "ToolName": "push"}},
+			want: false,
+		},
+		{
+			name: "shell command always asks",
+			tc:   acp.Update{Name: "run_command", RawInput: map[string]any{"CommandLine": "rm -rf /tmp/x"}},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		if got := acpQueenToolAllowed(kit, tc.tc); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+func TestAgyACPQueenAutoApprovesAllowedHiveMCP(t *testing.T) {
+	a, dir := newMockACPApp(t)
+	kit := &QueenKit{
+		SystemPrompt: "queen prompt",
+		Allowed:      []string{"mcp__hive"},
+		Servers: map[string]any{
+			"hive": map[string]any{"type": "http", "url": "http://127.0.0.1:43117/mcp"},
+		},
+	}
+	run, err := a.startCLIRun(cliStart{Agent: "agy", Prompt: "ASK_HIVE_MCP", Cwd: dir, Ask: true, Queen: kit})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := waitForRunEnd(t, a, run.ID)
+	if done.State != "done" || done.Summary != "hive=allow" {
+		t.Fatalf("expected hive MCP tool auto-approved without card: %+v", done)
+	}
+	if pending := a.pendingApprovals(); len(pending) != 0 {
+		t.Fatalf("expected no pending approval cards, got %+v", pending)
 	}
 }
 

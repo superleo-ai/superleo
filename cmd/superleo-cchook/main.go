@@ -56,16 +56,26 @@ var events = map[string]bool{"UserPromptSubmit": true, "PreToolUse": true, "Post
 // travels as: an interrupted turn is over, as a stopped one is.
 var cliEvents = map[string]string{
 	"SessionStart": "SessionStart", "SessionEnd": "SessionEnd", "UserPromptSubmit": "UserPromptSubmit",
+	"PreInvocation": "UserPromptSubmit",
 	"PreToolUse": "PreToolUse", "PostToolUse": "PostToolUse", "PermissionRequest": "PermissionRequest",
 	"Stop": "Stop", "Interrupt": "Stop",
 }
 
-// payload is the little of Claude Code's hook input this reads.
+// payload is the little of Claude Code's or Antigravity's hook input this reads.
 type payload struct {
 	Event     string `json:"hook_event_name"`
 	SessionID string `json:"session_id"`
 	Cwd       string `json:"cwd"`
 	ToolName  string `json:"tool_name"`
+
+	// Antigravity CLI (agy) camelCase hook fields.
+	AgyEvent       string   `json:"hookEventName"`
+	ConversationID string   `json:"conversationId"`
+	WorkspacePaths []string `json:"workspacePaths"`
+	InvocationNum  int      `json:"invocationNum"`
+	ToolCall       *struct {
+		Name string `json:"name"`
+	} `json:"toolCall"`
 }
 
 // event is what goes to the node: the shape of ccHookEvent, these fields only.
@@ -92,8 +102,18 @@ func parseFor(cli, name string, in []byte) (event, bool) {
 	}
 	if name == "" {
 		name = p.Event
+		if name == "" {
+			name = p.AgyEvent
+		}
 	}
-	ev := event{CLI: cli, Event: name, Session: strings.TrimSpace(p.SessionID)}
+	if cli == "agy" && name == "PreInvocation" && p.InvocationNum != 0 {
+		return event{}, false
+	}
+	sid := strings.TrimSpace(p.SessionID)
+	if sid == "" {
+		sid = strings.TrimSpace(p.ConversationID)
+	}
+	ev := event{CLI: cli, Event: name, Session: sid}
 	if cli != "" {
 		ev.Event = cliEvents[name]
 		if ev.Event == "" || ev.Session == "" {
@@ -102,11 +122,18 @@ func parseFor(cli, name string, in []byte) (event, bool) {
 	} else if !events[name] || ev.Session == "" {
 		return event{}, false
 	}
-	if cwd := strings.TrimRight(strings.TrimSpace(p.Cwd), "/"); cwd != "" {
+	cwd := strings.TrimSpace(p.Cwd)
+	if cwd == "" && len(p.WorkspacePaths) > 0 {
+		cwd = strings.TrimSpace(p.WorkspacePaths[0])
+	}
+	if cwd = strings.TrimRight(cwd, "/"); cwd != "" {
 		ev.Cwd = filepath.Base(cwd)
 	}
 	if name == "PreToolUse" || name == "PostToolUse" || name == "PermissionRequest" {
 		ev.Tool = strings.TrimSpace(p.ToolName)
+		if ev.Tool == "" && p.ToolCall != nil {
+			ev.Tool = strings.TrimSpace(p.ToolCall.Name)
+		}
 	}
 	return ev, true
 }
@@ -216,11 +243,16 @@ func run(args []string, stdin io.Reader) {
 		return
 	}
 	ev, ok := parseFor(cli, name, in)
-	if !ok {
-		return
+	if ok {
+		ev.Pane = os.Getenv("TMUX_PANE")
+		send(sockets(), ev, time.Now().Add(budget))
 	}
-	ev.Pane = os.Getenv("TMUX_PANE")
-	send(sockets(), ev, time.Now().Add(budget))
+	// Antigravity expects valid JSON on stdout for PostToolUse/PreInvocation/
+	// SessionStart/Stop; PreToolUse stays silent to fail open without altering
+	// Antigravity's permission decision.
+	if cli == "agy" && name != "PreToolUse" {
+		_, _ = os.Stdout.WriteString("{}\n")
+	}
 }
 
 func main() {

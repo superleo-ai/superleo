@@ -96,7 +96,7 @@ func newCCLocal() *ccLocal {
 		sessions:  map[string]*ccLocalSession{},
 		perms:     map[string]chan ccPermVerdict{},
 		queue:     replies.New(),
-		liveTTYs:  reach.AgentTTYs,
+		liveTTYs:  ccLiveAgentTTYs,
 		paneAlive: func(p string) bool { _, err := tmux.SessionForPane(p); return err == nil },
 		typeTmux: func(pane, text string) error {
 			if err := tmux.SendText(pane, text); err != nil {
@@ -312,6 +312,40 @@ type ccReport struct {
 // ccAwayAfter is how long without input means nobody is at the machine.
 const ccAwayAfter = 3 * time.Minute
 
+// cliRelaysToPhone reports whether a CLI's hook events also flow into the
+// phone notification and remote-reply relay (not just the live activity board).
+func cliRelaysToPhone(cli string) bool {
+	c := cliName(cli)
+	return c == "" || c == "claude" || c == "agy"
+}
+
+// ccLiveAgentTTYs returns terminals currently holding a coding agent (Claude
+// Code, Codex, Gemini, Qwen via agentexec/reach, plus Antigravity `agy`).
+func ccLiveAgentTTYs() map[string]bool {
+	live := reach.AgentTTYs()
+	out, err := exec.Command("ps", "-eo", "tty=,comm=").Output()
+	if err != nil {
+		return live
+	}
+	if live == nil {
+		live = map[string]bool{}
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) < 2 {
+			continue
+		}
+		tty, comm := fields[0], filepath.Base(fields[len(fields)-1])
+		if tty == "??" || tty == "-" {
+			continue
+		}
+		if comm == "agy" {
+			live["/dev/"+tty] = true
+		}
+	}
+	return live
+}
+
 // handleCCHook takes one event from `superleo hook`, answers with any parked
 // reply at once, and sends the event on afterwards: the hook is holding a
 // terminal and must not wait for the network.
@@ -325,16 +359,21 @@ func (a *App) handleCCHook(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad event", http.StatusBadRequest)
 		return
 	}
-	// Another CLI's plugin or hooks (cli_activity.go): only its activity
-	// record moves; the phone's notices and replies are Claude Code's.
-	if c := cliName(ev.CLI); c != "" && c != "claude" {
+	// Another CLI's plugin or hooks (cli_activity.go): CLIs without phone
+	// relay only move their activity record.
+	c := cliName(ev.CLI)
+	if c != "" && !cliRelaysToPhone(c) {
 		writeJSON(w, map[string]string{"reply": ""})
 		observeCLIActivity(ev)
 		return
 	}
 	reply := ccLocalState().observe(&ev, time.Now())
 	writeJSON(w, map[string]string{"reply": reply})
-	observeCCActivity(ev)
+	if c != "" && c != "claude" {
+		observeCLIActivity(ev)
+	} else {
+		observeCCActivity(ev)
+	}
 	if ccActivityOnly[ev.Event] {
 		return // it travels only in the activity snapshot, throttled
 	}

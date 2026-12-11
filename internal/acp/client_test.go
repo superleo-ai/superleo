@@ -70,6 +70,19 @@ func TestHelperACPServer(t *testing.T) {
 			if sid == "" {
 				sid = "sess-mock-1"
 			}
+			if mode == "require-meta-append" {
+				meta, _ := p["_meta"].(map[string]any)
+				ag, _ := meta["antigravity"].(map[string]any)
+				sp, _ := ag["systemPrompt"].(map[string]any)
+				if got, _ := sp["append"].(string); got != "queen prompt" {
+					send(map[string]any{
+						"jsonrpc": "2.0",
+						"id":      env.ID,
+						"error":   map[string]any{"code": -32602, "message": fmt.Sprintf("missing _meta.antigravity.systemPrompt.append: %v", p["_meta"])},
+					})
+					continue
+				}
+			}
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      env.ID,
@@ -330,6 +343,29 @@ func TestACPClientHandlesLargeFrames(t *testing.T) {
 	}
 	if got.Len() != 140*1024 {
 		t.Fatalf("got %d bytes, want %d", got.Len(), 140*1024)
+	}
+}
+
+func TestACPClientSystemPromptNestedUnderAntigravityMeta(t *testing.T) {
+	c := startMockClient(t, "require-meta-append", nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if _, err := c.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := c.NewSession(ctx, NewSessionParams{
+		Cwd:                t.TempDir(),
+		AppendSystemPrompt: "queen prompt",
+	})
+	if err != nil {
+		t.Fatalf("NewSession: %v", err)
+	}
+	if _, err := c.LoadSession(ctx, LoadSessionParams{
+		SessionID:          sess.SessionID,
+		Cwd:                t.TempDir(),
+		AppendSystemPrompt: "queen prompt",
+	}); err != nil {
+		t.Fatalf("LoadSession: %v", err)
 	}
 }
 
