@@ -69,6 +69,8 @@ const zh: Record<string,string> = { "Dismiss":"忽略", "Dismiss all":"全部忽
   "Radius": "圆角",
   "Mode": "模式",
   "Reset": "恢复默认",
+  "Cards": "卡片",
+  "Message…": "输入消息…",
   "Done": "完成",
   "Honey": "蜂蜜金",
   "Orange": "橙色",

@@ -1,17 +1,17 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { BotIcon, CalendarClock, Check, ChevronRightIcon, CpuIcon, HeartPulse, HexagonIcon, ListTodo, TerminalIcon, TrendingUp, TriangleAlertIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, Check, ChevronRightIcon, CpuIcon, HeartPulse, HexagonIcon, PinOffIcon, TerminalIcon, TrendingUp, TriangleAlertIcon, type LucideIcon } from "lucide-react";
 import { Conversations, NotedHoldings, NotedSchedule, ScheduledPrompts, WellbeingStatus, WellbeingToday } from "../../wailsjs/go/app/App";
 import { app, agent } from "../../wailsjs/go/models";
 import { EventsOn } from "../../wailsjs/runtime";
 import { useI18n } from "../lib/i18n";
-import { PATHS, attentionPath, conversationPath } from "../lib/routes";
+import { PATHS, attentionPath, conversationPath, taskPath } from "../lib/routes";
 import { attentionTitle, whenOf, type AttentionItem } from "../canvas/attention";
-import { oneLine } from "../canvas/data";
-import { useNotedUpcoming } from "../lib/useNotedUpcoming";
+import { elapsed, oneLine, type HiveTask } from "../canvas/data";
+import type { CodingRun } from "../canvas/tiles";
 import {
   clock, dayOf, isAlarm, isTask, localDay, notifyLabel, notifyOf, projectColor, projectPercent, readProjects, readSchedule, readTasks,
-  upcomingWhen, workedLine, type ProjectInfo, type ScheduleItem, type TaskInfo,
+  workedLine, type ProjectInfo, type ScheduleItem, type TaskInfo,
 } from "../lib/schedule";
 import { useFeatures } from "../lib/features";
 import { queenTitle, useQueenName } from "../lib/queenName";
@@ -120,66 +120,61 @@ function useHoldings(on: boolean): Holding[] | null {
 
 // ── The figures ────────────────────────────────────────────────────────────
 
-function Card({ icon, label, chip, value, sub, onClick }: { icon: ReactNode; label: string; chip?: ReactNode; value: ReactNode; sub: ReactNode; onClick?: () => void }) {
+function UnpinBtn({ onUnpin }: { onUnpin?: () => void }) {
+  const { t } = useI18n();
+  if (!onUnpin) return null;
   return (
-    <button type="button" className="ab-st ab-st-btn" onClick={onClick}>
-      <div className="ab-st-k"><span className="ab-ico">{icon}</span>{label}{chip}</div>
-      <div className="ab-st-v">{value}</div>
-      <div className="ab-st-sub">{sub}</div>
+    <button type="button" className="ab-unpin" onClick={(e) => { e.stopPropagation(); onUnpin(); }} title={t("Unpin")} aria-label={t("Unpin")}>
+      <PinOffIcon size={12} />
     </button>
   );
 }
 
-export function TodayCards({ now, noted }: { now: number; noted: TodayData }) {
+function Card({ icon, label, chip, value, sub, onClick, onUnpin }: {
+  icon: ReactNode; label: string; chip?: ReactNode; value: ReactNode; sub: ReactNode; onClick?: () => void; onUnpin?: () => void;
+}) {
+  return (
+    <div className="ab-st ab-st-btn" role="button" tabIndex={0} onClick={onClick} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick?.(); } }}>
+      <div className="ab-st-k"><span className="ab-ico">{icon}</span>{label}{chip}<UnpinBtn onUnpin={onUnpin} /></div>
+      <div className="ab-st-v">{value}</div>
+      <div className="ab-st-sub">{sub}</div>
+    </div>
+  );
+}
+
+export function TodayCards({ showWellbeing, showFinance, onUnpinWellbeing, onUnpinFinance }: {
+  showWellbeing: boolean;
+  showFinance: boolean;
+  onUnpinWellbeing?: () => void;
+  onUnpinFinance?: () => void;
+}) {
   const { t, language } = useI18n();
   const navigate = useNavigate();
-  const bt = useBt();
   const features = useFeatures();
-  const next = useNotedUpcoming(8);
-  const well = useWellbeing(!!features?.wellbeing);
-  const holdings = useHoldings(!!features?.finance);
+  const well = useWellbeing(showWellbeing && !!features?.wellbeing);
+  const holdings = useHoldings(showFinance && !!features?.finance);
   const loc = language === "en" ? undefined : language;
-  const today = localDay(new Date(now));
-  const minute = Math.floor(now / 60000) * 60000;
-
-  const todos = noted.items.filter((it) => isTask(it) && dayOf(it) === today);
-  const done = todos.filter((it) => it.completed).length;
-  const left = todos.filter((it) => !it.completed).sort((a, b) => at(a) - at(b));
-  const nextTodo = left.find((it) => endOf(it) >= minute) ?? left[0];
-
-  const events = noted.items.filter((it) => !isTask(it) && dayOf(it) === today).length;
-  const nextEvent = next.items.find((it) => !isTask(it) && (it.allDay || endOf(it) >= minute));
-  const mode = nextEvent ? notifyOf(nextEvent) : "none";
 
   const totals = useMemo(() => totalsOf(holdings ?? []).filter((s) => s.value > 0), [holdings]);
   const main = totals[0];
+  const hasWell = !!(well && well.recovery !== undefined);
+  const hasFin = !!main;
+  if (!hasWell && !hasFin) return null;
 
   return (
     <div className="ab-stats">
-      {noted.ok && (
-        <Card icon={<ListTodo size={14} />} label={t("To-dos")} onClick={() => navigate(PATHS.schedule)}
-          chip={todos.length > 0 ? <span className={`ab-chip ${done === todos.length ? "up" : "mute"}`}>{t("{n} done", { n: done })}</span> : null}
-          value={<>{todos.length}<small> {t("today")}</small></>}
-          sub={nextTodo ? <>{nextTodo.allDay ? "" : `${clock(nextTodo.startTime)} · `}{nextTodo.title || t("Untitled")}</> : noted.open ? [t("{n} open", { n: noted.open }), noted.firstOpen].filter(Boolean).join(" · ") : "—"} />
-      )}
-      {next.ok && (
-        <Card icon={<CalendarClock size={14} />} label={bt("Schedule")} onClick={() => navigate(nextEvent ? `${PATHS.schedule}?id=${encodeURIComponent(nextEvent.id)}` : PATHS.schedule)}
-          chip={(mode === "alarm" || mode === "reminder") ? <span className={`ab-chip ${mode === "alarm" ? "warn" : "mute"}`}>{notifyLabel(mode)}</span> : null}
-          value={nextEvent ? <>{dayOf(nextEvent) === today ? (nextEvent.allDay ? t("All day") : clock(nextEvent.startTime)) : upcomingWhen(nextEvent, new Date(now))}</> : <>—</>}
-          sub={nextEvent ? nextEvent.title || t("Untitled") : t("{n} today", { n: events })} />
-      )}
-      {well && well.recovery !== undefined && (
-        <Card icon={<HeartPulse size={14} />} label={t("Wellbeing")} onClick={() => navigate(PATHS.wellbeing)}
+      {hasWell && well && well.recovery !== undefined && (
+        <Card icon={<HeartPulse size={14} />} label={t("Wellbeing")} onClick={() => navigate(PATHS.wellbeing)} onUnpin={onUnpinWellbeing}
           chip={<span className={`ab-chip ${recoveryTone(well.recovery) === "good" ? "up" : recoveryTone(well.recovery) === "low" ? "dn" : "warn"}`}>{t(recoveryWord(well.recovery))}</span>}
           value={<>{Math.round(well.recovery)}<small> {t("readiness")}</small></>}
           sub={[well.sleep !== undefined ? `${t("Sleep")} ${well.sleep.toFixed(1)} h` : "", well.stress !== undefined ? `${t("Stress")} ${Math.round(well.stress)}` : ""].filter(Boolean).join(" · ") || "—"} />
       )}
-      {main && (() => {
+      {hasFin && main && (() => {
         const prev = main.value - main.day;
         const f = prev > 0 ? main.day / prev : undefined;
         const dir = main.day > 1e-9 ? "up" : main.day < -1e-9 ? "dn" : "mute";
         return (
-          <Card icon={<TrendingUp size={14} />} label={t("Investments")} onClick={() => navigate(PATHS.finance)}
+          <Card icon={<TrendingUp size={14} />} label={t("Investments")} onClick={() => navigate(PATHS.finance)} onUnpin={onUnpinFinance}
             chip={<span className="ab-chip mute">{main.currency}{totals.length > 1 ? ` +${totals.length - 1}` : ""}</span>}
             value={<span className={`ab-v-${dir}`}>{sPct(f)}</span>}
             sub={`${money(main.value, main.currency, loc, 0)} · ${main.day >= 0 ? "+" : "−"}${money(Math.abs(main.day), main.currency, loc, 0)} ${t("today")}`} />
@@ -192,7 +187,7 @@ export function TodayCards({ now, noted }: { now: number; noted: TodayData }) {
 // ── The day ────────────────────────────────────────────────────────────────
 
 /** Today in time order with a line at now; then the to-dos under way and the projects. */
-export function DayColumn({ now, noted }: { now: number; noted: TodayData }) {
+export function DayColumn({ now, noted, onUnpin }: { now: number; noted: TodayData; onUnpin?: () => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const today = localDay(new Date(now));
@@ -213,7 +208,7 @@ export function DayColumn({ now, noted }: { now: number; noted: TodayData }) {
 
   return (
     <section className="ab-box ab-day" aria-label={t("Today")}>
-      <h3>{t("Today")}<em>{items.length}</em><button type="button" className="ab-link" onClick={() => navigate(PATHS.schedule)}>{t("Schedule")}<ChevronRightIcon size={12} /></button></h3>
+      <h3>{t("Today")}<em>{items.length}</em><button type="button" className="ab-link" onClick={() => navigate(PATHS.schedule)}>{t("Schedule")}<ChevronRightIcon size={12} /></button><UnpinBtn onUnpin={onUnpin} /></h3>
       {!noted.loaded && <div className="ab-none">…</div>}
       {noted.loaded && !noted.ok && <div className="ab-none">{t("Schedule not connected")}</div>}
       {noted.ok && items.length === 0 && <div className="ab-none">{t("Nothing scheduled")}</div>}
@@ -281,14 +276,14 @@ export function DayColumn({ now, noted }: { now: number; noted: TodayData }) {
 
 // ── Needs you ──────────────────────────────────────────────────────────────
 
-export function NeedsYou({ now, needs, waiting }: { now: number; needs: AttentionItem[]; waiting: WaitingTerm[] }) {
+export function NeedsYou({ now, needs, waiting, onUnpin }: { now: number; needs: AttentionItem[]; waiting: WaitingTerm[]; onUnpin?: () => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const bt = useBt();
   const n = needs.length + waiting.length;
   return (
     <section className={`ab-box ab-needs${n ? " on" : ""}`} data-testid="dash-now" aria-label={bt("Needs you")}>
-      <h3>{bt("Needs you")}<em>{n}</em></h3>
+      <h3>{bt("Needs you")}<em>{n}</em><span className="ab-sp" /><UnpinBtn onUnpin={onUnpin} /></h3>
       {n === 0 && <div className="ab-none">{t("Nothing waiting")}</div>}
       {needs.map((it, i) => (
         <button type="button" key={`n-${it.kind}-${it.ref}-${i}`} className="ab-row" onClick={() => { const p = attentionPath(it); navigate(p === PATHS.hive ? PATHS.tasks : p); }}>
@@ -302,6 +297,63 @@ export function NeedsYou({ now, needs, waiting }: { now: number; needs: Attentio
           <span className="ab-need-ico"><TerminalIcon size={13} /></span>
           <span className="ab-x">{x.cli} · {x.project || oneLine(x.title ?? "") || "—"}<small>{t("Terminal")} · {x.machine || t("this Mac")}</small></span>
           {x.replyable && <span className="ab-tag sig">{bt("Reply")}</span>}
+        </button>
+      ))}
+    </section>
+  );
+}
+
+// ── Running now ────────────────────────────────────────────────────────────
+
+export function RunningNow({ now, tasks, runs, terms, onUnpin }: {
+  now: number;
+  tasks: HiveTask[];
+  runs: (CodingRun & { cwd?: string; queen?: boolean })[];
+  terms: WaitingTerm[];
+  onUnpin?: () => void;
+}) {
+  const { t } = useI18n();
+  const navigate = useNavigate();
+  const activeTasks = tasks.filter((x) => x.state === "running");
+  const activeRuns = runs.filter((r) => r.state === "running");
+  const activeTerms = terms.filter((x) => x.state === "working");
+  const count = activeTasks.length + activeRuns.length + activeTerms.length;
+
+  return (
+    <section className={`ab-box ab-running${count ? " on" : ""}`} data-testid="dash-running" aria-label={t("Running")}>
+      <h3>{t("Running")}<em>{count}</em><span className="ab-sp" /><UnpinBtn onUnpin={onUnpin} /></h3>
+      {count === 0 && <div className="ab-none">{t("Idle")}</div>}
+      {activeTasks.map((tk) => (
+        <button type="button" key={`tk-${tk.id}`} className="ab-row" onClick={() => navigate(taskPath(tk.id))}>
+          <span className="ab-dot" />
+          <span className="ab-x">
+            {oneLine(tk.prompt) || tk.worker}
+            <small>{[tk.worker.replace(/^superleo-/, ""), tk.tool || ""].filter(Boolean).join(" · ")}</small>
+          </span>
+          <span className="ab-when-r">{elapsed(tk.started_at, now)}</span>
+        </button>
+      ))}
+      {activeRuns.map((r) => {
+        const proj = (r.cwd ?? "").split("/").filter(Boolean).pop() ?? "";
+        return (
+          <button type="button" key={`run-${r.id}`} className="ab-row" onClick={() => navigate(`${PATHS.coding}?run=${encodeURIComponent(r.id)}`)}>
+            <span className="ab-dot" />
+            <span className="ab-x">
+              {oneLine(r.prompt) || proj || r.agent}
+              <small>{[r.queen ? t("Queen") : r.agent, proj, r.remote || ""].filter(Boolean).join(" · ")}</small>
+            </span>
+            <span className="ab-when-r">{elapsed(r.started, now)}</span>
+          </button>
+        );
+      })}
+      {activeTerms.map((x) => (
+        <button type="button" key={`tm-${x.machine}|${x.cli}|${x.session}`} className="ab-row" onClick={() => navigate(PATHS.coding)}>
+          <span className="ab-dot" />
+          <span className="ab-x">
+            {x.project || oneLine(x.title ?? "") || x.cli}
+            <small>{[x.cli, t("Terminal"), x.machine || ""].filter(Boolean).join(" · ")}</small>
+          </span>
+          <span className="ab-when-r">{x.at ? elapsed(x.at, now) : ""}</span>
         </button>
       ))}
     </section>
@@ -325,7 +377,7 @@ function when(iso: string): string {
   return d.getFullYear() === now.getFullYear() ? `${d.getMonth() + 1}/${d.getDate()}` : d.toLocaleDateString();
 }
 
-export function RecentConversations({ onOpenConversation }: { onOpenConversation: (session: string) => void }) {
+export function RecentConversations({ onOpenConversation, onUnpin }: { onOpenConversation: (session: string) => void; onUnpin?: () => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const queen = useQueenName();
@@ -350,7 +402,7 @@ export function RecentConversations({ onOpenConversation }: { onOpenConversation
   const open = (c: app.Conversation) => (c.kind === "queen" ? onOpenConversation(c.session) : navigate(conversationPath(c.id)));
   return (
     <section className="ab-box" aria-label={t("Recent conversations")}>
-      <h3>{t("Recent conversations")}<button type="button" className="ab-link" onClick={() => navigate(conversationPath())}>{t("All")}<ChevronRightIcon size={12} /></button></h3>
+      <h3>{t("Recent conversations")}<button type="button" className="ab-link" onClick={() => navigate(conversationPath())}>{t("All")}<ChevronRightIcon size={12} /></button><UnpinBtn onUnpin={onUnpin} /></h3>
       {items && items.length === 0 && <div className="ab-none">{t("No conversations")}</div>}
       {(items ?? []).slice(0, 6).map((c) => {
         const k = KIND[c.kind] ?? KIND.agent;
@@ -372,7 +424,7 @@ export function RecentConversations({ onOpenConversation }: { onOpenConversation
 // ── Automations ────────────────────────────────────────────────────────────
 
 /** The scheduled prompts that ran today or will run before midnight. */
-export function TodayAutomations({ now }: { now: number }) {
+export function TodayAutomations({ now, onUnpin }: { now: number; onUnpin?: () => void }) {
   const { t } = useI18n();
   const navigate = useNavigate();
   const [list, setList] = useState<agent.ScheduledPrompt[] | null>(null);
@@ -396,7 +448,7 @@ export function TodayAutomations({ now }: { now: number }) {
   if (list && list.length === 0) return null;
   return (
     <section className="ab-box" aria-label={t("Automations")}>
-      <h3>{t("Automations")}<em>{rows.length}</em><button type="button" className="ab-link" onClick={() => navigate(PATHS.routines)}>{t("All")}<ChevronRightIcon size={12} /></button></h3>
+      <h3>{t("Automations")}<em>{rows.length}</em><button type="button" className="ab-link" onClick={() => navigate(PATHS.routines)}>{t("All")}<ChevronRightIcon size={12} /></button><UnpinBtn onUnpin={onUnpin} /></h3>
       {list && rows.length === 0 && <div className="ab-none">{t("None today")}</div>}
       {rows.map(({ s, ran, coming }) => (
         <button type="button" key={s.id} className="ab-row" onClick={() => navigate(PATHS.routines)}>

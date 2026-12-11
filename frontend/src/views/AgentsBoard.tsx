@@ -1,6 +1,6 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { ChevronRightIcon, HexagonIcon, PlusIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, HexagonIcon, LayoutGridIcon, PinOffIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
 import { CodingSessions } from "../../wailsjs/go/app/App";
 import { EventsOn } from "../../wailsjs/runtime";
 import { useI18n } from "../lib/i18n";
@@ -16,7 +16,9 @@ import { clientKind } from "../lib/hivelink";
 import { queenTitle, useQueenName } from "../lib/queenName";
 import { askToCompose } from "../lib/compose";
 import { useDeskWorldOn } from "../lib/deskWorld";
-import { DayColumn, NeedsYou, RecentConversations, TodayAutomations, TodayCards, useTodayNoted } from "./TodayParts";
+import { useFeatures } from "../lib/features";
+import { useDashboardCards, type DashboardCardId } from "../lib/dashboardCards";
+import { DayColumn, NeedsYou, RecentConversations, RunningNow, TodayAutomations, TodayCards, useTodayNoted } from "./TodayParts";
 import "./agentsboard.css";
 
 // ── Run figures ────────────────────────────────────────────────────────────────
@@ -267,8 +269,33 @@ export default function AgentsBoard({ hive, now, attention, onOpenConversation, 
   const plan = useEngineUsage();
   const terms = useTerminals();
   const noted = useTodayNoted(now);
+  const features = useFeatures();
+  const board = useDashboardCards();
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerRef = useRef<HTMLDivElement>(null);
   const runs = rawRuns as Run[];
   const [tab, setTab] = useState<Tab>("all");
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setPickerOpen(false); };
+    const onDown = (e: MouseEvent) => { if (!pickerRef.current?.contains(e.target as Node)) setPickerOpen(false); };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("mousedown", onDown, true);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("mousedown", onDown, true); };
+  }, [pickerOpen]);
+
+  const cardOptions: { id: DashboardCardId; label: string }[] = [
+    { id: "today", label: t("Today") },
+    { id: "needs", label: bt("Needs you") },
+    { id: "running", label: t("Running") },
+    { id: "automations", label: t("Automations") },
+    { id: "agents", label: t("Agents") },
+    { id: "conversations", label: t("Recent conversations") },
+    { id: "engine", label: t("Engine") },
+    ...(features?.wellbeing ? [{ id: "wellbeing" as const, label: t("Wellbeing") }] : []),
+    ...(features?.finance ? [{ id: "finance" as const, label: t("Investments") }] : []),
+  ];
 
   const cards = useCards(hive, hosts, runs, terms, now, pulse.live);
   const all = useMemo(() => figuresOf(runs, now), [runs, Math.floor(now / 60000)]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -311,6 +338,8 @@ export default function AgentsBoard({ hive, now, attention, onOpenConversation, 
 
   const waiting = terms.filter((x) => x.state === "waiting");
   const needs = attention.filter((i) => i.level === "needs");
+  const showToday = board.has("today");
+  const showSide = board.has("needs") || board.has("running") || board.has("automations") || board.has("conversations");
 
   return (
     <div className="ab" data-testid="dashboard" data-view="day">
@@ -320,51 +349,91 @@ export default function AgentsBoard({ hive, now, attention, onOpenConversation, 
         {working > 0 && <span className="ab-pill live">{t("{n} working", { n: working })}</span>}
         {chips}
         <span className="ab-sp" />
+        <div className="ab-cards-wrap" ref={pickerRef}>
+          <button type="button" className={`ab-btn${pickerOpen ? " on" : ""}`} aria-expanded={pickerOpen} onClick={() => setPickerOpen((v) => !v)} data-testid="dashboard-cards-btn">
+            <LayoutGridIcon size={14} />{t("Cards")}
+          </button>
+          {pickerOpen && (
+            <div className="ab-cards-pop" role="menu" data-testid="dashboard-cards-menu">
+              {cardOptions.map((opt) => {
+                const on = board.has(opt.id);
+                return (
+                  <button key={opt.id} type="button" role="menuitemcheckbox" aria-checked={on} className={on ? "on" : ""} onClick={() => board.toggle(opt.id)}>
+                    <span className="ab-chk">{on && <CheckIcon size={11} strokeWidth={2.8} />}</span>
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+              <div className="ab-cards-ft">
+                <button type="button" onClick={() => { board.reset(); setPickerOpen(false); }}>
+                  <RotateCcwIcon size={12} />{t("Reset")}
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
         <button type="button" className="ab-btn" onClick={askQueen}><HexagonIcon size={14} />{queen.name !== "queen" ? t("Ask {name}", { name: queenTitle(queen) }) : t("Ask the queen")}</button>
         <button type="button" className="ab-btn ink" onClick={() => navigate(PATHS.coding)}><PlusIcon size={15} />{bt("New run")}</button>
       </header>
 
-      <TodayCards now={now} noted={noted} />
+      <TodayCards
+        showWellbeing={board.has("wellbeing")}
+        showFinance={board.has("finance")}
+        onUnpinWellbeing={() => board.unpin("wellbeing")}
+        onUnpinFinance={() => board.unpin("finance")}
+      />
 
-      <div className="ab-main">
-        <DayColumn now={now} noted={noted} />
-        <aside className="ab-side">
-          <NeedsYou now={now} needs={needs} waiting={waiting} />
-          <RecentConversations onOpenConversation={onOpenConversation} />
-          <TodayAutomations now={now} />
-        </aside>
-      </div>
+      {(showToday || showSide) && (
+        <div className={`ab-main${showToday && showSide ? "" : " single"}`}>
+          {showToday && <DayColumn now={now} noted={noted} onUnpin={() => board.unpin("today")} />}
+          {showSide && (
+            <aside className="ab-side">
+              {board.has("needs") && <NeedsYou now={now} needs={needs} waiting={waiting} onUnpin={() => board.unpin("needs")} />}
+              {board.has("running") && <RunningNow now={now} tasks={hive.tasks} runs={runs} terms={terms} onUnpin={() => board.unpin("running")} />}
+              {board.has("automations") && <TodayAutomations now={now} onUnpin={() => board.unpin("automations")} />}
+              {board.has("conversations") && <RecentConversations onOpenConversation={onOpenConversation} onUnpin={() => board.unpin("conversations")} />}
+            </aside>
+          )}
+        </div>
+      )}
 
-      <section className="ab-agents" aria-label={t("Agents")}>
-        <div className="ab-sec-h">
-          <h2>{t("Agents")}</h2>
-          <div className="ab-tabs" role="tablist">
-            {(["all", "working", "idle", "remote"] as Tab[]).map((k) => (
-              <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
-                {t(k === "all" ? "All" : k === "working" ? "Working" : k === "idle" ? "Idle" : "Remote")}<em>{counts[k]}</em>
-              </button>
+      {board.has("agents") && (
+        <section className="ab-agents" aria-label={t("Agents")}>
+          <div className="ab-sec-h">
+            <h2>{t("Agents")}</h2>
+            <div className="ab-tabs" role="tablist">
+              {(["all", "working", "idle", "remote"] as Tab[]).map((k) => (
+                <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
+                  {t(k === "all" ? "All" : k === "working" ? "Working" : k === "idle" ? "Idle" : "Remote")}<em>{counts[k]}</em>
+                </button>
+              ))}
+            </div>
+            <div className="ab-figs" aria-label={t("Runs · 30d")}>
+              <span title={t("{w} this week · {pw} the week before", { w: weeks.w, pw: weeks.pw })}><em>{t("Online")}</em>{online}/{cards.length}</span>
+              <span title={t("{w} this week · {pw} the week before", { w: weeks.w, pw: weeks.pw })}><em>{t("Runs · 30d")}</em>{all.n30}{change !== null && <i className={change >= 0 ? "up" : "dn"}>{change >= 0 ? "↗" : "↘"}{Math.abs(change)}%</i>}</span>
+              <span title={t("{f} failed · {c} cancelled", { f: all.failed, c: all.cancelled })}><em>{t("Success")}</em>{fin ? `${Math.round((all.done / fin) * 100)}%` : "—"}</span>
+              <span title={t("all time · {n} turns today", { n: fmtK(stats.usage?.modelTurns ?? 0) })}><em>{t("Tokens")}</em>{tokN}{tokU}</span>
+              {win && <span><em>{t(`${plan.cli} plan`)}</em>{Math.round(win.percent)}%</span>}
+            </div>
+            <button type="button" className="ab-unpin" onClick={() => board.unpin("agents")} title={t("Unpin")} aria-label={t("Unpin")}><PinOffIcon size={13} /></button>
+          </div>
+          <div className="ab-grid">
+            {shown.map((c) => (
+              <AgentCard key={c.key} c={c} now={now}
+                onRuns={() => openRun((c.fig?.running[0] ?? c.fig?.last)?.id)}
+                onTalk={() => (c.kind === "queen" ? askQueen() : c.kind === "worker" ? show("worker", c.agent?.name ?? c.name) : show("agent", `${c.agent?.name ?? c.name}.${c.agent?.via || c.host?.name || ""}`))} />
             ))}
           </div>
-          <div className="ab-figs" aria-label={t("Runs · 30d")}>
-            <span title={t("{w} this week · {pw} the week before", { w: weeks.w, pw: weeks.pw })}><em>{t("Online")}</em>{online}/{cards.length}</span>
-            <span title={t("{w} this week · {pw} the week before", { w: weeks.w, pw: weeks.pw })}><em>{t("Runs · 30d")}</em>{all.n30}{change !== null && <i className={change >= 0 ? "up" : "dn"}>{change >= 0 ? "↗" : "↘"}{Math.abs(change)}%</i>}</span>
-            <span title={t("{f} failed · {c} cancelled", { f: all.failed, c: all.cancelled })}><em>{t("Success")}</em>{fin ? `${Math.round((all.done / fin) * 100)}%` : "—"}</span>
-            <span title={t("all time · {n} turns today", { n: fmtK(stats.usage?.modelTurns ?? 0) })}><em>{t("Tokens")}</em>{tokN}{tokU}</span>
-            {win && <span><em>{t(`${plan.cli} plan`)}</em>{Math.round(win.percent)}%</span>}
-          </div>
-        </div>
-        <div className="ab-grid">
-          {shown.map((c) => (
-            <AgentCard key={c.key} c={c} now={now}
-              onRuns={() => openRun((c.fig?.running[0] ?? c.fig?.last)?.id)}
-              onTalk={() => (c.kind === "queen" ? askQueen() : c.kind === "worker" ? show("worker", c.agent?.name ?? c.name) : show("agent", `${c.agent?.name ?? c.name}.${c.agent?.via || c.host?.name || ""}`))} />
-          ))}
-        </div>
-      </section>
+        </section>
+      )}
 
-      {engine && (
+      {board.has("engine") && engine && (
         <section className="ab-engine" aria-label={t("Engine")}>
-          <div className="ab-sec-h"><h2>{t("Engine")}</h2></div>
+          <div className="ab-sec-h">
+            <h2>{t("Engine")}</h2>
+            <span className="ab-sp" />
+            <button type="button" className="ab-unpin" onClick={() => board.unpin("engine")} title={t("Unpin")} aria-label={t("Unpin")}><PinOffIcon size={13} /></button>
+          </div>
           {engine}
         </section>
       )}

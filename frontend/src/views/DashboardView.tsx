@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Route, Routes, useParams } from "react-router-dom";
-import { Activity, Brain, Cpu, Database, Gauge, Sparkles, Wrench } from "lucide-react";
+import { Activity, Brain, Cpu, Database, Gauge, Hexagon, Sparkles, Wrench } from "lucide-react";
 import { Dashboard as loadDashboard, GetStatus, GraphView as startGraphView } from "../../wailsjs/go/app/App";
 import { EventsOn } from "../../wailsjs/runtime";
 import HiveTaskPage, { type FullTask } from "./HiveTaskPage";
@@ -62,9 +62,12 @@ function Overview({ hive, now, attention, onOpenConversation }: {
   const runs = useCodingRuns();
   const stats = useStatsData();
   const brain = stats.dash?.memoryMode?.startsWith("shared") ? t("shared brain") : stats.dash?.memoryMode || t("local brain");
+  const extEngine = hive.engine && hive.engine !== "superleo" ? hive.engine.split(".")[0] : "";
   const chips = (
     <div className="ab-chips">
-      <span className="ab-echip" title={t("Model")}><Cpu size={12} />{stats.dash?.llm?.model || "—"}</span>
+      {extEngine
+        ? <span className="ab-echip" title={t("The queen")}><Hexagon size={12} />{extEngine}</span>
+        : <span className="ab-echip" title={t("Model")}><Cpu size={12} />{stats.dash?.llm?.model || "—"}</span>}
       <span className="ab-echip" title={t("Memory")}><Brain size={12} />{brain}</span>
       <span className="ab-echip" title={`${t("graph nodes")} / ${t("graph edges")}`}><Database size={12} />{stats.graph?.nodes ?? "—"} / {stats.graph?.edges ?? "—"}</span>
     </div>

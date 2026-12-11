@@ -62,8 +62,11 @@ function Row({ c, on, main, pinned, compact, onOpen, onMenu, renaming, onRename 
       onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) onRename(name); if (e.key === "Escape") onRename(null); }}
       onBlur={() => onRename(name)} data-testid="conv-rename" />
   );
-  // Compact (the chat sidebar): the title first with the time at the right,
-  // who it is with underneath.
+  // Compact (the chat sidebar): single-line for queen conversations, and a
+  // minimal agent/terminal tag only for non-queen sessions.
+  const compactSub = c.kind === "queen"
+    ? ""
+    : [who.name(c), c.machine ? bare(c.machine) : "", c.source === "terminal" ? t("Terminal") : ""].filter(Boolean).join(" · ");
   const body = compact ? (
     <>
       <span className="cv2-ico"><Icon size={14} /></span>
@@ -73,7 +76,7 @@ function Row({ c, on, main, pinned, compact, onOpen, onMenu, renaming, onRename 
           {pinned && <PinIcon size={11} className="cv2-pin" />}
           {!renaming && <em>{stamp}</em>}
         </span>
-        <span className="cv2-sub">{[who.name(c), c.machine ? bare(c.machine) : "", who.kind(c)].filter(Boolean).join(" · ")}</span>
+        {compactSub && <span className="cv2-sub">{compactSub}</span>}
       </span>
     </>
   ) : (
@@ -212,26 +215,28 @@ export function ConversationList({ openId, onOpen, onDeleted, compact, hideMain,
   return (
     <div className={`cv2-listbox${compact ? " cv2-compact" : ""}${className ? ` ${className}` : ""}`}>
       <header className="cv2-head">
-        {compact ? <div className="dk-sec">{t("Conversations")}</div> : <h1>{t("Conversations")}</h1>}
+        {!compact && <h1>{t("Conversations")}</h1>}
         <label className="cv2-search">
           <SearchIcon size={14} />
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("Search")} aria-label={t("Search")} data-testid="conv-search" />
           {query && <button type="button" title={t("Clear")} aria-label={t("Clear")} onClick={() => setQuery("")}><XIcon size={13} /></button>}
         </label>
-        <div className="cv2-who" role="tablist" aria-label={t("Who")}>
-          <button role="tab" aria-selected={!withKey} className={!withKey ? "on" : ""} onClick={() => setWithKey("")} data-testid="who-all">
-            {t("Everyone")} <i>{total}</i>
-          </button>
-          {parties.map((p) => {
-            const Icon = KIND[p.kind]?.Icon ?? BotIcon;
-            return (
-              <button key={p.with} role="tab" aria-selected={withKey === p.with} className={withKey === p.with ? "on" : ""}
-                onClick={() => setWithKey(withKey === p.with ? "" : p.with)} title={bare(p.machine)} data-testid="who-chip">
-                <Icon size={13} /> {who.name(p)} <i>{p.count}</i>
-              </button>
-            );
-          })}
-        </div>
+        {!compact && (
+          <div className="cv2-who" role="tablist" aria-label={t("Who")}>
+            <button role="tab" aria-selected={!withKey} className={!withKey ? "on" : ""} onClick={() => setWithKey("")} data-testid="who-all">
+              {t("Everyone")} <i>{total}</i>
+            </button>
+            {parties.map((p) => {
+              const Icon = KIND[p.kind]?.Icon ?? BotIcon;
+              return (
+                <button key={p.with} role="tab" aria-selected={withKey === p.with} className={withKey === p.with ? "on" : ""}
+                  onClick={() => setWithKey(withKey === p.with ? "" : p.with)} title={bare(p.machine)} data-testid="who-chip">
+                  <Icon size={13} /> {who.name(p)} <i>{p.count}</i>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </header>
       <div className="cv2-rows">
         {failed && <div className="cv2-empty" role="alert">{failed}</div>}

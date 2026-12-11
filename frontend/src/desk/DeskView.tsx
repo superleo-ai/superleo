@@ -1,32 +1,30 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArrowUpIcon, HexagonIcon, 
-  PlusIcon, SquareIcon, SquarePenIcon, CalendarIcon, AlarmClockIcon, TerminalIcon, TriangleAlertIcon, XIcon, ChevronRightIcon,
+  ArrowUpIcon, HexagonIcon,
+  PlusIcon, SquareIcon, SquarePenIcon, TerminalIcon, TriangleAlertIcon, XIcon,
   LayoutDashboardIcon, ActivityIcon, GaugeIcon, ScrollTextIcon, PaperclipIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, HistoryIcon, MessagesSquareIcon,
 } from "lucide-react";
 import RunTracePanel from "../components/RunTracePanel";
 import TraceChip from "../components/TraceChip";
 import { useI18n } from "../lib/i18n";
 import { usePinnedConvs } from "../lib/pinnedConvs";
-import { getQueenName, queenNamed, queenRef, queenTitle, useQueenName } from "../lib/queenName";
+import { getQueenName, queenNamed, queenTitle, useQueenName } from "../lib/queenName";
 import { useChat } from "../lib/useChat";
 import { useAttachments } from "../lib/useAttachments";
 import AttachmentChips from "../components/AttachmentChips";
 import { usePulse } from "../components/Reactor";
 import LiveTurn from "./LiveTurn";
 import { ChatTurnBrowser, newestBrowserTurn } from "../components/BrowserCard";
-import EventSheet from "../components/EventSheet";
 import { AgentInfo, useAgentMentions } from "../lib/useAgentMentions";
 import { AgentMenu } from "../components/AgentMenu";
 import { attentionTitle, AttentionItem } from "../canvas/attention";
-import { attentionPath } from "../lib/routes";
 import type { ToolApproval } from "../lib/useToolApprovals";
 import { PATHS } from "../lib/routes";
 import { withoutCallNotes } from "../lib/format";
 import { Response } from "@/components/ai-elements/response";
-import { Bee, elapsed, short, useBees, useLinkedAgents, useCodingRuns, useHive, useUpcoming, useWorkers } from "../canvas/data";
-import type { CodingRun, UpcomingItem } from "../canvas/tiles";
+import { Bee, elapsed, short, useBees, useLinkedAgents, useCodingRuns, useHive, useWorkers } from "../canvas/data";
+import type { CodingRun } from "../canvas/tiles";
 import NameDashboardModal from "../components/NameDashboardModal";
 import { dashboards, hasRenderableBlock, suggestName, Dashboard } from "../lib/dashboards";
 import {
@@ -41,9 +39,6 @@ import LiveRun, { useRun } from "./LiveRun";
 import LiveStatus from "./LiveStatus";
 import StatsBlock from "../components/StatsBlock";
 import { takeCompose } from "../lib/compose";
-import { useNotedUpcoming } from "../lib/useNotedUpcoming";
-import { notifyOf, ringSummary, upcomingWhen, type ScheduleItem } from "../lib/schedule";
-import { ModeChip } from "../components/ModeChip";
 import { isPersonalConversation, loadQueenSession, queenSession, useQueenSession, withConsoleTitles } from "../lib/queenConsole";
 import { useDeskPane, useDeskTheme, useDeskWorld } from "./DeskShell";
 import { machine } from "../lib/machine";
@@ -71,16 +66,6 @@ interface Session { id: string; title: string; updated_at: string }
  *  first message is the standing-agent preamble, not something you said).
  *  The old per-device consoles (hive-console-<device>) are kept, titled
  *  after their device; the shared one has its own row. */
-/** "Tue 15:00", "Today 09:00": when a coming-up item is, in one short line. */
-function shortWhen(at: string | undefined, now: Date | number, t: (k: string) => string): string {
-  if (!at) return "";
-  const d = new Date(at);
-  const start = new Date(now); start.setHours(0, 0, 0, 0);
-  const days = Math.floor((d.getTime() - start.getTime()) / 86400000);
-  const day = days === 0 ? t("Today") : days === 1 ? t("Tomorrow") : d.toLocaleDateString(undefined, { weekday: "short" });
-  return `${day} ${d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit", hour12: false })}`;
-}
-
 /** The conversations on the core, newest first. Read again after this window
  *  sends, whenever any conversation finishes or starts elsewhere (the phone,
  *  the web, a job), when the window comes back, and every fifteen seconds. */
@@ -118,14 +103,6 @@ function ago(iso: string, now: Date): string {
   if (s < 3600) return `${Math.round(s / 60)}m`;
   if (s < 86400) return `${Math.round(s / 3600)}h`;
   return new Date(iso).toLocaleDateString([], { weekday: "short" });
-}
-
-function nextLabel(items: UpcomingItem[]): string {
-  const n = items.find((i) => i.enabled && i.next);
-  if (!n?.next) return "";
-  const d = new Date(n.next);
-  const t = d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
-  return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { weekday: "short" })} ${t}`;
 }
 
 /** The tabs the right pane always has. */
@@ -175,8 +152,6 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
   const now = useNow();
   const hive = useHive();
   const bees = useBees();
-  const upcoming = useUpcoming();
-  const next = useNotedUpcoming(5);
   const runs = useCodingRuns();
   const linked = useLinkedAgents();
   const chat = useChat();
@@ -284,29 +259,7 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
   useEffect(() => { if (atBottom.current) endRef.current?.scrollIntoView({ block: "end" }); }, [lastText.length]);
 
   const waiting: Bee[] = bees.filter((b) => b.waitingFor && !b.paused);
-  // Approvals and waiting bees are answered in the conversation (the cards);
-  // the rest of what needs you, and what is coming up, sits in the sidebar.
   const needs = attention.filter((i) => i.level === "needs").length;
-  const feed = attention.filter((i) => i.level === "soon");
-  // 接下来的安排: noted's next items and SuperLeo's own meetings and
-  // reminders, one list by time.
-  const nextRows = useMemo(() => {
-    type R = { key: string; at: number; noted?: ScheduleItem; life?: AttentionItem };
-    const rows: R[] = [];
-    next.items.forEach((it) => {
-      const end = +new Date(it.endTime || it.startTime);
-      if (!it.allDay && end < now.getTime()) return;
-      rows.push({ key: `n-${it.id}-${it.startTime}`, at: +new Date(it.startTime), noted: it });
-    });
-    feed.forEach((it, i) => rows.push({ key: `l-${it.kind}-${it.ref}-${i}`, at: it.at ? +new Date(it.at) : Infinity, life: it }));
-    return rows.sort((a, b) => a.at - b.at).slice(0, 3);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [next.items, feed.map((f) => `${f.ref}@${f.at}`).join(), Math.floor(now.getTime() / 60000)]);
-  const [sheet, setSheet] = useState<AttentionItem | null>(null);
-  const openItem = (it: AttentionItem) => {
-    if (it.kind === "event" || it.kind === "reminder") setSheet(it);
-    else navigate(attentionPath(it));
-  };
 
   // The tabs: the hive, its status and the figures always; every coding run
   // that is going; and whatever was opened.
@@ -417,32 +370,6 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
           </button>
         )}
 
-        {(nextRows.length > 0 || next.ok) && (
-          <div className="dk-sec dk-sec-link">
-            <span>{t("Up next")}</span>
-            <button onClick={() => navigate(PATHS.schedule)} title={t("Schedule")}>{t("All")}<ChevronRightIcon size={12} /></button>
-          </div>
-        )}
-        {nextRows.length === 0 && next.ok && (
-          <button className="dk-rec dk-next-none" onClick={() => navigate(PATHS.schedule)}><CalendarIcon size={14} /><span>{t("Nothing planned this week")}</span></button>
-        )}
-        <div className="dk-next">
-          {nextRows.map(({ key, noted, life }) => noted ? (
-            <button key={key} className="dk-next-row" onClick={() => navigate(`${PATHS.schedule}?id=${encodeURIComponent(noted.id)}`)}
-              title={[noted.title, ringSummary(noted.ringTimes), noted.location].filter(Boolean).join(" · ")}>
-              <b>{noted.title || t("Untitled")}</b>
-              <em>{upcomingWhen(noted, now)}</em>
-              <ModeChip mode={notifyOf(noted)} />
-            </button>
-          ) : life ? (
-            <button key={key} className="dk-next-row" onClick={() => openItem(life)} title={[life.title, life.detail, life.place].filter(Boolean).join(" · ")}>
-              <b>{life.title}</b>
-              <em>{shortWhen(life.at, now, t)}</em>
-              <span className="mode-chip compact" title={t(life.kind === "reminder" ? "Reminder" : "Event")}>{life.kind === "reminder" ? <AlarmClockIcon size={12} /> : <CalendarIcon size={12} />}</span>
-            </button>
-          ) : null)}
-        </div>
-
         {(pins.length > 0 || pinnedConvs.length > 0) && <div className="dk-sec">{t("Pinned")}</div>}
         {pinnedConvs.map((p) => (
           <button key={p.id} className={(p.kind === "queen" ? !conv && !onQueen && p.session === chat.sessionId : p.id === conv) ? "dk-rec on" : "dk-rec"} data-testid="pinned-conversation"
@@ -502,9 +429,6 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
         {traceOpen && <RunTracePanel taskId={chat.sessionId} live={chat.sending} onClose={() => setTraceOpen(false)} />}
         <div className="dk-msgs" ref={msgsRef}>
           <HiveBanner className="dk-hive" />
-          {msgs.length === 0 && (
-            <div className="dk-empty">{t("Ask {name} anything, or give the hive an order: “check disk on every worker and tell me the fullest”.", { name: queenRef(queen) })}</div>
-          )}
           {msgs.map((m, index) =>
             m.role === "user" ? (
               <div key={m.id} className="dk-u"><SentMessage content={withoutCallNotes(m.content)} /></div>
@@ -558,7 +482,7 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
           />
           <textarea
             ref={composerRef}
-            name="message" rows={1} value={draft} disabled={cutOff} placeholder={cutOff ? t("Waiting for the hive…") : t("Ask {name}, or give the hive an order. @ for an agent or a worker", { name: queenRef(queen) })}
+            name="message" rows={1} value={draft} disabled={cutOff} placeholder={cutOff ? t("Waiting for the hive…") : t("Message…")}
             onChange={(e) => { setDraft(e.target.value); mentions.update(e.target.value, e.target.selectionStart ?? e.target.value.length); }}
             onKeyDown={(e) => {
               if (mentions.onKeyDown(e)) return;
@@ -585,7 +509,6 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
             </> : null} />
         </section>
       )}
-      {sheet && <EventSheet item={sheet} onClose={() => setSheet(null)} />}
       {naming && <NameDashboardModal suggested={suggestName(naming.prompt)} prompt={naming.prompt} onCancel={() => setNaming(null)} onSave={async name => {
         const saved = naming; setNaming(null);
         try { await dashboards.save(name, saved.content, saved.prompt); setPins(await dashboards.list()); }
