@@ -258,7 +258,11 @@ func (a *App) askAgent(ctx context.Context, name, prompt string) backend.RemoteR
 		// from before AskRemoteAgentAs is asked the old way.
 		askID := uuid.NewString()
 		stopFar := context.AfterFunc(ctx, func() { cancelFarAsk(ctx, c, askID) })
-		defer stopFar()
+		defer func() {
+			if stopFar() && ctx.Err() != nil {
+				go cancelFarAsk(ctx, c, askID)
+			}
+		}()
 		err := c.call(ctx, "AskRemoteAgentAs", []any{askID, as, prompt}, &res)
 		if err != nil && strings.Contains(err.Error(), "is not something core can ask") {
 			err = c.call(ctx, "AskRemoteAgent", []any{as, prompt}, &res)
