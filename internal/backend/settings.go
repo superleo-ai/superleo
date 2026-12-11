@@ -167,9 +167,12 @@ type Settings struct {
 	// DesktopControl lets the agent operate this machine's desktop apps
 	// through their accessibility trees (desktop.go). Off unless chosen.
 	DesktopControl bool `json:"desktop_control,omitempty"`
-	// FeaturesOff names the features switched off that are otherwise on:
-	// "wellbeing", "finance" (features.go). Off, a feature is hidden
-	// everywhere and its tools are not mounted.
+	// FeaturesOn names opt-in personal features switched on: "wellbeing",
+	// "finance", "pet" (features.go). Off by default: hidden everywhere and
+	// their MCP servers are not mounted until switched on.
+	FeaturesOn []string `json:"features_on,omitempty"`
+	// FeaturesOff is retained for settings-file compatibility with older
+	// configs before personal features became opt-in.
 	FeaturesOff []string `json:"features_off,omitempty"`
 	// DesktopBlockedApps are the apps desktop control leaves alone; null,
 	// desktopBlockedDefault (messages, mail, password stores, terminals,

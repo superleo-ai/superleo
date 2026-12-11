@@ -7,24 +7,29 @@ import (
 	"testing"
 )
 
-// Wellbeing and finance are on until named off; the browser and desktop
-// control follow their own settings.
+// Personal modules (wellbeing, finance, pet) are off until opted in via
+// FeaturesOn; browser, desktop control and coding follow their own settings.
 func TestFeaturesDefaultsAndSwitching(t *testing.T) {
 	t.Setenv("SUPERLEO_BROWSER_MODE", "")
 	t.Setenv("SUPERLEO_DESKTOP", "")
 	s := &Settings{}
 	got := s.Features()
-	if got[FeatureBrowser] || got[FeatureDesktop] || !got[FeatureWellbeing] || !got[FeatureFinance] {
-		t.Fatalf("defaults: %v", got)
-	}
-	s.SetFeature(FeatureFinance, false)
-	s.SetFeature(FeatureFinance, false)
-	if len(s.FeaturesOff) != 1 || s.FeatureOn(FeatureFinance) {
-		t.Fatalf("finance off: %v", s.FeaturesOff)
+	if got[FeatureBrowser] || got[FeatureDesktop] || got[FeatureWellbeing] || got[FeatureFinance] || got[FeaturePet] {
+		t.Fatalf("defaults should be off: %v", got)
 	}
 	s.SetFeature(FeatureFinance, true)
-	if s.FeaturesOff != nil {
-		t.Fatalf("finance back on: %v", s.FeaturesOff)
+	s.SetFeature(FeatureFinance, true)
+	if len(s.FeaturesOn) != 1 || !s.FeatureOn(FeatureFinance) {
+		t.Fatalf("finance on: %v", s.FeaturesOn)
+	}
+	s.SetFeature(FeaturePet, true)
+	if !s.FeatureOn(FeaturePet) || len(s.FeaturesOn) != 2 {
+		t.Fatalf("pet on: %v", s.FeaturesOn)
+	}
+	s.SetFeature(FeatureFinance, false)
+	s.SetFeature(FeaturePet, false)
+	if s.FeaturesOn != nil {
+		t.Fatalf("all opt-in off: %v", s.FeaturesOn)
 	}
 	s.SetFeature(FeatureBrowser, true)
 	if s.BrowserMode != BrowserModeOwn {
@@ -65,13 +70,28 @@ func TestSwitchedOffServerIsNotMounted(t *testing.T) {
 	lookup := func(string) (string, bool) { return "", false }
 	t.Cleanup(func() { applyFeatures(&Settings{}) })
 
+	// Default settings have wellbeing and finance off: only noted stays mounted.
 	applyFeatures(&Settings{})
+	got, err := resolveMCPConfig(src, lookup)
+	if err != nil || got == src {
+		t.Fatalf("defaults should filter finance and vita: %q, %v", got, err)
+	}
+	if _, _, _, ok := findMCPServer([]string{src}, FinanceServer, lookup); ok {
+		t.Fatal("finance found while off by default")
+	}
+	if _, _, _, ok := findMCPServer([]string{src}, VitaServer, lookup); ok {
+		t.Fatal("vita found while off by default")
+	}
+
+	// Switching both on mounts the original config unmodified.
+	applyFeatures(&Settings{FeaturesOn: []string{FeatureWellbeing, FeatureFinance}})
 	if got, err := resolveMCPConfig(src, lookup); err != nil || got != src {
 		t.Fatalf("all on, the file is read as is: %q, %v", got, err)
 	}
 
-	applyFeatures(&Settings{FeaturesOff: []string{FeatureFinance}})
-	got, err := resolveMCPConfig(src, lookup)
+	// Only wellbeing on keeps vita and noted, filters finance.
+	applyFeatures(&Settings{FeaturesOn: []string{FeatureWellbeing}})
+	got, err = resolveMCPConfig(src, lookup)
 	if err != nil || got == src {
 		t.Fatalf("finance off: %q, %v", got, err)
 	}

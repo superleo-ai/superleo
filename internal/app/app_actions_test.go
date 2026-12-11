@@ -160,7 +160,14 @@ func TestNotedReadRPCs(t *testing.T) {
 		t.Errorf("NotedToday: %d %s", code, body)
 	}
 
-	// Holdings are finance's, never noted's: without finance there are none.
+	// Holdings are finance's, never noted's: off by default, and without
+	// finance configured there are none either.
+	code, body = rpc(t, srv, "NotedHoldings", `[]`)
+	if code != http.StatusServiceUnavailable || !strings.Contains(string(body), "finance is switched off") {
+		t.Errorf("NotedHoldings with finance off: %d %s", code, body)
+	}
+	backend.ApplyFeatures(&backend.Settings{FeaturesOn: []string{backend.FeatureFinance}})
+	t.Cleanup(func() { backend.ApplyFeatures(&backend.Settings{}) })
 	code, body = rpc(t, srv, "NotedHoldings", `[]`)
 	if code != http.StatusServiceUnavailable || !strings.Contains(string(body), "finance is not configured") {
 		t.Errorf("NotedHoldings without finance: %d %s", code, body)

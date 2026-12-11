@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/liliang-cn/superleo/internal/backend"
 )
 
 // The phone's report goes on to vita with the token vita's MCP entry
@@ -15,6 +17,8 @@ import (
 func TestThePhonesReportIsPassedOnToVita(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("SUPERLEO_HOME", home)
+	backend.ApplyFeatures(&backend.Settings{FeaturesOn: []string{backend.FeatureWellbeing}})
+	t.Cleanup(func() { backend.ApplyFeatures(&backend.Settings{}) })
 	a := &App{}
 
 	st, err := a.WellbeingStatus()

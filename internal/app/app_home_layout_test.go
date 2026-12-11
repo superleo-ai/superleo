@@ -131,6 +131,12 @@ func TestHomeLayoutToolValidatesAndChecksSymbols(t *testing.T) {
 	if res["ok"] != true || res["arranged"] != false || !strings.Contains(fmt.Sprint(res["note"]), "suggestion") {
 		t.Fatalf("get on nothing: %v", res)
 	}
+	// Quote widgets are refused while Finance is off by default.
+	res = a.runHomeLayoutTool(ctx, map[string]any{"action": "add", "kind": "quote", "symbol": "voo"})
+	if res["ok"] != false || !strings.Contains(fmt.Sprint(res["error"]), "finance is switched off") {
+		t.Fatalf("finance off: %v", res)
+	}
+	a.settings = &backend.Settings{FeaturesOn: []string{backend.FeatureFinance}}
 	res = a.runHomeLayoutTool(ctx, map[string]any{"action": "add", "kind": "quote", "symbol": "NOPEX"})
 	if res["ok"] != false || !strings.Contains(fmt.Sprint(res["error"]), "no market data") {
 		t.Fatalf("unknown symbol: %v", res)

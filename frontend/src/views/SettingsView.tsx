@@ -271,6 +271,7 @@ export default function SettingsView({ onSaved, theme, onTheme, accent, onAccent
   const [narrow, setNarrow] = useState(false);
   const pageRef = useRef<HTMLDivElement | null>(null);
   const [editEmbed, setEditEmbed] = useState(false);
+  const [moreFeatures, setMoreFeatures] = useState(false);
   const [adding, setAdding] = useState<"" | "machine" | "link" | "worker">("");
 
   const [approval, setApproval] = useState<ApprovalInfo | null>(null);
@@ -549,9 +550,12 @@ export default function SettingsView({ onSaved, theme, onTheme, accent, onAccent
                 />
                 <FeatureRow feature="coding" label="Coding"
                   onChanged={(_, on) => absorbFields({ external_agents: { enabled: on } })} />
-                {(["wellbeing", "finance"] as const).map((f) => (
-                  <FeatureRow key={f} feature={f} label={f === "wellbeing" ? "Wellbeing" : "Finance"}
-                    onChanged={(off) => absorbFields({ features_off: off.length ? off : null })} />
+                <Row label="More" testId="feature-row-more">
+                  <IconBtn icon={moreFeatures ? ChevronUpIcon : ChevronDownIcon} label={moreFeatures ? "Hide" : "Show"} pressed={moreFeatures} onClick={() => setMoreFeatures((v) => !v)} data-testid="features-more" />
+                </Row>
+                {moreFeatures && (["wellbeing", "finance", "pet"] as const).map((f) => (
+                  <FeatureRow key={f} feature={f} label={f === "wellbeing" ? "Wellbeing" : f === "finance" ? "Finance" : "Pet"}
+                    onChanged={(onList) => absorbFields({ features_on: onList.length ? onList : null, features_off: null })} />
                 ))}
               </Group>
 

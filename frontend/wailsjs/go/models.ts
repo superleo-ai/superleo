@@ -4966,6 +4966,7 @@ export namespace backend {
 	    browser_mode?: string;
 	    browser_last_mode?: string;
 	    desktop_control?: boolean;
+	    features_on?: string[];
 	    features_off?: string[];
 	    desktop_blocked_apps: string[];
 	    start_at_login?: boolean;
@@ -5039,6 +5040,7 @@ export namespace backend {
 	        this.browser_mode = source["browser_mode"];
 	        this.browser_last_mode = source["browser_last_mode"];
 	        this.desktop_control = source["desktop_control"];
+	        this.features_on = source["features_on"];
 	        this.features_off = source["features_off"];
 	        this.desktop_blocked_apps = source["desktop_blocked_apps"];
 	        this.start_at_login = source["start_at_login"];

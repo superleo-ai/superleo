@@ -63,6 +63,7 @@ export default function App() {
   // Off until asked for. Something walking across the window is charming when
   // you let it out and an interruption when it arrives on its own.
   const [petOpen, setPetOpen] = useState(false);
+  const features = useFeatures();
   // The sidebar: expanded on a desktop, a drawer on a phone. It starts closed
   // on a narrow screen whatever was stored, because a drawer covering the app
   // on arrival is not a navigation aid.
@@ -296,7 +297,7 @@ export default function App() {
       {/* Loose in the window, over everything, catching nothing but its own
           clicks. Needs the avatar server for its sprites and its state, which
           is also the only condition under which the pill that opens it shows. */}
-      {petOpen && status && status.avatarPort > 0 && (
+      {features?.pet && petOpen && status && status.avatarPort > 0 && (
         <Pet port={status.avatarPort} view={view} onDismiss={() => setPetOpen(false)} />
       )}
       <ScheduleRunToasts log={runs} onOpenConversation={openConversation} />

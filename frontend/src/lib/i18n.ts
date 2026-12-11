@@ -274,6 +274,7 @@ const zh: Record<string,string> = { "Dismiss":"忽略", "Dismiss all":"全部忽
   "Hide panel": "隐藏面板",
   "Open navigation": "打开导航",
   "Avatar": "头像",
+  "Pet": "桌面宠物",
   "Approve everything from now on, until you switch it off": "从现在起全部批准，直到你关闭",
   "No model or tool calls in what is loaded.": "已加载的内容里没有模型或工具调用。",
   "When should it run?": "什么时候运行？",

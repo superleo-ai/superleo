@@ -5,6 +5,7 @@ import ThemePicker from "./ThemePicker";
 import NotificationCenter from "./NotificationCenter";
 import YoloToggle from "./YoloToggle";
 import { useI18n } from "../lib/i18n";
+import { useFeatures } from "../lib/features";
 
 // Only the served build has a session to end; the desktop window has no door.
 const served = Boolean((window as unknown as Record<string, unknown>).superleoServed);
@@ -37,6 +38,7 @@ export default function StatusBar({
   onOpenConversation?: (session: string) => void;
 }) {
   const { t } = useI18n();
+  const features = useFeatures();
   let dotClass = "unknown";
   let label = "Connecting…";
   if (!loading && status) {
@@ -90,7 +92,7 @@ export default function StatusBar({
             that is on screen in every view — and each already has a page of its
             own that says the same thing with the detail to act on. What is left
             here is only what is a control. */}
-        {status && status.avatarPort > 0 && (
+        {features?.pet && status && status.avatarPort > 0 && (
           <button
             className={`pill-btn icon-only pet-btn${petOpen ? " on" : ""}`}
             onClick={onTogglePet}

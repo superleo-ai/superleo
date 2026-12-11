@@ -76,6 +76,16 @@ test('extensions renders one selected tab and the matching management view',()=>
  }
 });
 
+test('optional personal features stay hidden until enabled',()=>{
+ const {viewShown}=load('src/lib/features.ts');
+ const defaults={browser:false,desktop:false,coding:true,wellbeing:false,finance:false,pet:false};
+ assert.equal(viewShown('coding',defaults),true);
+ assert.equal(viewShown('wellbeing',defaults),false);
+ assert.equal(viewShown('finance',defaults),false);
+ assert.equal(viewShown('wellbeing',{...defaults,wellbeing:true}),true);
+ assert.equal(viewShown('finance',{...defaults,finance:true}),true);
+});
+
 test('schedule month calendar and in-progress panel render chosen day and progress',()=>{
  i18n.setLanguage('zh-CN');
  const {MonthCal,InProgress}=load('src/views/ScheduleParts.tsx');

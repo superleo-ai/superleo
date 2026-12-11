@@ -5,23 +5,24 @@ import (
 	"sync/atomic"
 )
 
-// Features are the parts the person can switch off as a whole: off, a part
-// is gone everywhere — no page, no rail entry, no tile, no phone entry, and
-// none of its tools reach the model. The browser and desktop control keep
-// their own settings (BrowserMode, DesktopControl) and are off unless
-// chosen; coding is ExternalAgents.Enabled, the coding agents it may hand
-// work to; wellbeing and finance are on unless named in FeaturesOff, so an
-// install that never heard of the switch keeps them.
+// Features are the parts the person can switch on or off as a whole: off, a
+// part is gone everywhere — no page, no rail entry, no tile, no phone entry,
+// and none of its tools reach the model. The browser and desktop control keep
+// their own settings (BrowserMode, DesktopControl) and are off unless chosen;
+// coding is ExternalAgents.Enabled, the coding agents it may hand work to;
+// wellbeing, finance and pet are opt-in personal modules off by default until
+// named in FeaturesOn.
 const (
 	FeatureBrowser   = "browser"
 	FeatureDesktop   = "desktop"
 	FeatureCoding    = "coding"
 	FeatureWellbeing = "wellbeing"
 	FeatureFinance   = "finance"
+	FeaturePet       = "pet"
 )
 
 // FeatureNames are every switch, in the order the settings show them.
-var FeatureNames = []string{FeatureBrowser, FeatureDesktop, FeatureCoding, FeatureWellbeing, FeatureFinance}
+var FeatureNames = []string{FeatureBrowser, FeatureDesktop, FeatureCoding, FeatureWellbeing, FeatureFinance, FeaturePet}
 
 // featureServers are the MCP servers a feature brings; off, they are not
 // mounted (resolveMCPConfig) and the app's own calls to them are refused.
@@ -37,8 +38,8 @@ func (s *Settings) FeatureOn(name string) bool {
 		return s.desktopControl()
 	case FeatureCoding:
 		return s.ExternalAgents.Enabled
-	case FeatureWellbeing, FeatureFinance:
-		return !slices.Contains(s.FeaturesOff, name)
+	case FeatureWellbeing, FeatureFinance, FeaturePet:
+		return slices.Contains(s.FeaturesOn, name)
 	}
 	return false
 }
@@ -72,11 +73,16 @@ func (s *Settings) SetFeature(name string, on bool) bool {
 		s.DesktopControl = on
 	case FeatureCoding:
 		s.ExternalAgents.Enabled = on
-	case FeatureWellbeing, FeatureFinance:
-		off := slices.DeleteFunc(slices.Clone(s.FeaturesOff), func(v string) bool { return v == name })
-		if !on {
-			off = append(off, name)
+	case FeatureWellbeing, FeatureFinance, FeaturePet:
+		onList := slices.DeleteFunc(slices.Clone(s.FeaturesOn), func(v string) bool { return v == name })
+		if on {
+			onList = append(onList, name)
 		}
+		if len(onList) == 0 {
+			onList = nil
+		}
+		s.FeaturesOn = onList
+		off := slices.DeleteFunc(slices.Clone(s.FeaturesOff), func(v string) bool { return v == name })
 		if len(off) == 0 {
 			off = nil
 		}
@@ -91,6 +97,8 @@ func (s *Settings) SetFeature(name string, on bool) bool {
 // service built read them; the package-level functions that find a server
 // (FinanceConfigured, VitaEndpoint) consult it.
 var serversOff atomic.Pointer[map[string]bool]
+
+func init() { applyFeatures(&Settings{}) }
 
 func applyFeatures(s *Settings) {
 	m := map[string]bool{}

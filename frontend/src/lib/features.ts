@@ -8,19 +8,19 @@ import { ViewKey } from "./types";
  * part has no rail entry, no page and no tile. Read from the core and read
  * again whenever its settings change.
  */
-export type Feature = "browser" | "desktop" | "coding" | "wellbeing" | "finance";
+export type Feature = "browser" | "desktop" | "coding" | "wellbeing" | "finance" | "pet";
 export type FeatureMap = Record<Feature, boolean>;
 
-/** A core that does not say shows everything, as before the switches. */
-const ALL_ON: FeatureMap = { browser: true, desktop: true, coding: true, wellbeing: true, finance: true };
+/** Personal modules (wellbeing, finance, pet) are off unless opted in. */
+const DEFAULTS: FeatureMap = { browser: true, desktop: true, coding: true, wellbeing: false, finance: false, pet: false };
 
 let state: FeatureMap | null = null;
 const subs = new Set<() => void>();
 let started = false;
 
 function absorb(raw: Record<string, boolean> | null | undefined) {
-  const next: FeatureMap = { ...ALL_ON };
-  for (const k of Object.keys(ALL_ON) as Feature[]) if (raw && typeof raw[k] === "boolean") next[k] = raw[k];
+  const next: FeatureMap = { ...DEFAULTS };
+  for (const k of Object.keys(DEFAULTS) as Feature[]) if (raw && typeof raw[k] === "boolean") next[k] = raw[k];
   if (state && (Object.keys(next) as Feature[]).every((k) => next[k] === state![k])) return;
   state = next;
   subs.forEach((f) => f());
