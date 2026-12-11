@@ -149,7 +149,7 @@ export function withoutCallNotes(text: string): string {
 export function engineLabel(engine: string): string {
   const dot = engine.indexOf(".");
   const agent = dot > 0 ? engine.slice(0, dot) : engine;
-  const name = agent === "claude" ? "Claude Code" : agent;
+  const name = agent === "claude" ? "Claude Code" : agent === "agy" ? "Antigravity" : agent;
   return dot > 0 && dot < engine.length - 1 ? `${name} · ${engine.slice(dot + 1)}` : name;
 }
 

@@ -352,6 +352,9 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 	if o.Prev == nil && o.Queen == nil && !o.ReadOnly {
 		run.Base = debate.GitHead(dir)
 	}
+	if isACPAgent(agent) {
+		return a.startACPRun(o, run, ext, acpBinaryOf(agent, ext))
+	}
 
 	req := agentexec.Request{
 		RunID: id, Prompt: prompt, WorkspacePath: dir, Model: model,

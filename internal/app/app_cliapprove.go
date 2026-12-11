@@ -170,31 +170,44 @@ func (a *App) cliDecide(w http.ResponseWriter, r *http.Request, runID string) {
 }
 
 func (a *App) cliApprove1(ctx context.Context, runID string, in cliApproveIn) *mcp.CallToolResult {
-	s := a.cliStore()
-	s.mu.Lock()
-	run := s.runs[runID]
-	s.mu.Unlock()
 	answer := func(v map[string]any) *mcp.CallToolResult {
 		raw, _ := json.Marshal(v)
 		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: string(raw)}}}
 	}
+	allowed, why := a.approveCLITool(ctx, runID, in.ToolName, in.Input)
+	if allowed {
+		return answer(map[string]any{"behavior": "allow", "updatedInput": in.Input})
+	}
+	if why == "this run is no longer active" {
+		return answer(map[string]any{"behavior": "deny", "message": why})
+	}
+	return answer(map[string]any{"behavior": "deny", "message": "Denied by the SuperLeo user (" + why + "). Do not retry the same call; ask what to do instead or try something else."})
+}
+
+// approveCLITool routes one CLI permission prompt (Claude MCP hook, pi HTTP
+// hook, or ACP session/request_permission) through SuperLeo's approval cards.
+func (a *App) approveCLITool(ctx context.Context, runID, toolName string, input map[string]any) (bool, string) {
+	s := a.cliStore()
+	s.mu.Lock()
+	run := s.runs[runID]
+	s.mu.Unlock()
 	if run == nil || run.State != "running" {
-		return answer(map[string]any{"behavior": "deny", "message": "this run is no longer active"})
+		return false, "this run is no longer active"
 	}
 	// Thinking for the queen, an MCP tool is asked about when the queen's
 	// own call of it would be (a delete, say), not every time.
-	if run.Queen && a.queenMayCall(in.ToolName, in.Input) {
-		return answer(map[string]any{"behavior": "allow", "updatedInput": in.Input})
+	if run.Queen && a.queenMayCall(toolName, input) {
+		return true, ""
 	}
-	_, detail, _ := toolCallParts(map[string]any{"name": in.ToolName, "input": in.Input})
-	a.addCLIEvent(run, CLIRunEvent{Kind: "note", Tool: in.ToolName, Detail: detail, Text: "waiting for approval"})
+	_, detail, _ := toolCallParts(map[string]any{"name": toolName, "input": input})
+	a.addCLIEvent(run, CLIRunEvent{Kind: "note", Tool: toolName, Detail: detail, Text: "waiting for approval"})
 
 	now := time.Now()
 	req := backend.ApprovalRequest{
 		ID:        uuid.NewString(),
-		Tool:      run.Agent + " · " + in.ToolName,
-		Command:   pickStr(in.Input, "command"),
-		Args:      in.Input,
+		Tool:      run.Agent + " · " + toolName,
+		Command:   pickStr(input, "command", "CommandLine"),
+		Args:      input,
 		SessionID: run.Thread,
 		AgentID:   run.Agent,
 		Workdir:   run.Cwd,
@@ -205,13 +218,13 @@ func (a *App) cliApprove1(ctx context.Context, runID string, in cliApproveIn) *m
 	defer cancel()
 	dec, _ := a.askToolApproval(wait, req)
 	if dec.Allowed {
-		a.addCLIEvent(run, CLIRunEvent{Kind: "note", Tool: in.ToolName, Text: "approved"})
-		return answer(map[string]any{"behavior": "allow", "updatedInput": in.Input})
+		a.addCLIEvent(run, CLIRunEvent{Kind: "note", Tool: toolName, Text: "approved"})
+		return true, ""
 	}
 	why := "the user said no"
 	if wait.Err() != nil {
 		why = "nobody answered in time"
 	}
-	a.addCLIEvent(run, CLIRunEvent{Kind: "note", Tool: in.ToolName, Text: "denied: " + why, Failed: true})
-	return answer(map[string]any{"behavior": "deny", "message": "Denied by the SuperLeo user (" + why + "). Do not retry the same call; ask what to do instead or try something else."})
+	a.addCLIEvent(run, CLIRunEvent{Kind: "note", Tool: toolName, Text: "denied: " + why, Failed: true})
+	return false, why
 }

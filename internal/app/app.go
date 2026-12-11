@@ -282,6 +282,8 @@ type App struct {
 	debates    *debate.Store
 	debateOnce sync.Once
 	stepRun    stepRunner
+	// acpArgsFn, set by tests, replaces the args passed to an ACP subprocess.
+	acpArgsFn func(agent string, ask, readOnly bool) []string
 	// cliDetached is set while SuperLeo stops: its coding runs carry on
 	// without it (cli_live.go).
 	cliDetached atomic.Bool

@@ -69,6 +69,7 @@ type queenCLI struct {
 var queenCLIs = map[string]queenCLI{
 	"claude": {Resumes: true, Asks: true, Streams: true, apply: claudeQueen},
 	"codex":  {Resumes: true, Streams: true, apply: codexQueen},
+	"agy":    {Resumes: true, Asks: true, Streams: true, apply: agyQueen},
 	"pi":     {Resumes: true, Asks: true, Streams: true, apply: piQueen},
 	"hermes": {apply: hermesQueen},
 }
@@ -91,7 +92,7 @@ func engineCLI(engine string) string {
 
 // queenEngineNames are the CLIs that can think for the queen, in the order
 // they are offered.
-var queenEngineNames = []string{"claude", "codex", "pi", "hermes"}
+var queenEngineNames = []string{"claude", "codex", "agy", "pi", "hermes"}
 
 // claudeMCPArgs are Claude's MCP flags: the servers as JSON on the command
 // line, never as a file — agentexec writes its config into the working
@@ -121,6 +122,15 @@ func claudeQueen(req *agentexec.Request, kit *QueenKit, _ bool, approve string) 
 	// The answer goes into the chat as it is written, not a message at a
 	// time.
 	req.ExtraArgs = append(req.ExtraArgs, "--include-partial-messages")
+	queenEnv(req, kit)
+	return nil
+}
+
+// agyQueen hands the queen's prompt and environment to the native ACP runner
+// (cli_acp.go), which passes kit.Servers and kit.SystemPrompt on session/new
+// and routes session/request_permission directly to SuperLeo's approval cards.
+func agyQueen(req *agentexec.Request, kit *QueenKit, _ bool, _ string) error {
+	req.SystemPrompt = kit.SystemPrompt
 	queenEnv(req, kit)
 	return nil
 }

@@ -1,0 +1,457 @@
+package app
+
+// Native Agent Client Protocol (ACP) runner for agent CLIs that speak ACP over
+// stdio JSON-RPC (starting with Antigravity: `agy acp --stdio`).
+//
+// Unlike one-shot stream-json CLIs, ACP gives SuperLeo native streaming chunks,
+// session/load resume, graceful session/cancel, MCP server injection on
+// session/new, plan mode for read-only debates/reviews, and bidirectional
+// session/request_permission prompts wired directly into SuperLeo's approval
+// cards without needing a loopback MCP bridge.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+
+	"github.com/liliang-cn/superleo/internal/acp"
+	"github.com/liliang-cn/superleo/internal/backend"
+)
+
+// isACPAgent reports whether agent is driven natively over ACP stdio JSON-RPC.
+func isACPAgent(agent string) bool { return agent == "agy" }
+
+// acpBinaryOf resolves the executable path for an ACP agent.
+func acpBinaryOf(agent string, ext backend.ExternalAgents) string {
+	if p := strings.TrimSpace(ext.Binaries[agent]); p != "" {
+		return p
+	}
+	for _, c := range installedCLIs(ext.Binaries) {
+		if c.Name == agent && c.Binary != "" {
+			return c.Binary
+		}
+	}
+	if p, err := exec.LookPath(agent); err == nil {
+		return p
+	}
+	return agent
+}
+
+// acpArgsFor builds the CLI arguments for starting an ACP stdio server.
+func acpArgsFor(agent string, ask, readOnly bool) []string {
+	if agent != "agy" {
+		return []string{"acp", "--stdio"}
+	}
+	args := []string{"acp", "--stdio"}
+	switch {
+	case readOnly:
+		args = append(args, "--sandbox")
+	case !ask:
+		args = append(args, "--dangerously-skip-permissions")
+	}
+	return args
+}
+
+// startACPRun launches one CLI run over native ACP stdio JSON-RPC and returns
+// the initial running summary immediately while driving the turn in the
+// background.
+func (a *App) startACPRun(o cliStart, run *CLIRun, ext backend.ExternalAgents, binary string) (CLIRun, error) {
+	ctx, cancel := backend.WithLimit(context.Background(), ext.Timeout())
+
+	s := a.cliStore()
+	s.mu.Lock()
+	s.runs[run.ID] = run
+	s.cancels[run.ID] = cancel
+	if o.Watch != nil {
+		s.watch[run.ID] = o.Watch
+	}
+	if o.Done != nil {
+		s.done[run.ID] = o.Done
+	}
+	out := summaryOf(run)
+	payload := runPayload(run)
+	s.mu.Unlock()
+	a.emit("cli:run", payload)
+
+	go a.driveACPRun(ctx, cancel, o, run, binary)
+	return out, nil
+}
+
+func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliStart, run *CLIRun, binary string) {
+	defer cancel()
+
+	envMap := map[string]string{"SUPERLEO_CLI_RUN": run.ID}
+	for k, v := range backend.DetachedProxyEnv() {
+		envMap[k] = v
+	}
+	if envMap["HTTPS_PROXY"] != "" {
+		envMap["NODE_USE_ENV_PROXY"] = "1"
+	}
+	if o.Queen != nil {
+		for k, v := range o.Queen.Env {
+			envMap[k] = v
+		}
+	}
+	envList := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		envList = append(envList, k+"="+v)
+	}
+	sort.Strings(envList)
+
+	var (
+		mu          sync.Mutex
+		textBuf     strings.Builder
+		fullAnswer  strings.Builder
+		seenTools   = map[string]string{}
+		doneResults = map[string]bool{}
+		stderrLast  string
+		stderrCount int
+	)
+
+	flushText := func() {
+		mu.Lock()
+		chunk := strings.TrimSpace(textBuf.String())
+		textBuf.Reset()
+		mu.Unlock()
+		if chunk != "" {
+			a.addCLIEvent(run, CLIRunEvent{Kind: "text", Text: cliClip(chunk, cliRunTextMax)})
+		}
+	}
+
+	onUpdate := func(u acp.Update) {
+		switch u.SessionUpdate {
+		case "agent_message_chunk":
+			if t := u.ChunkText(); t != "" {
+				mu.Lock()
+				textBuf.WriteString(t)
+				fullAnswer.WriteString(t)
+				mu.Unlock()
+				a.addCLIEvent(run, CLIRunEvent{Kind: "delta", Text: t})
+			}
+		case "tool_call":
+			flushText()
+			id := u.ToolCallID
+			name := firstNonEmpty(u.Name, u.Kind, "tool")
+			detail := acpToolDetail(u)
+			mu.Lock()
+			_, already := seenTools[id]
+			if id != "" {
+				seenTools[id] = name
+			}
+			mu.Unlock()
+			if !already || id == "" {
+				a.addCLIEvent(run, CLIRunEvent{Kind: "tool", Tool: name, Detail: detail, CallID: id})
+			}
+		case "tool_call_update":
+			if u.Status != "completed" && u.Status != "failed" && u.Status != "error" && u.Status != "cancelled" {
+				return
+			}
+			id := u.ToolCallID
+			mu.Lock()
+			if id != "" && doneResults[id] {
+				mu.Unlock()
+				return
+			}
+			if id != "" {
+				doneResults[id] = true
+			}
+			name := firstNonEmpty(u.Name, seenTools[id], u.Kind, "tool")
+			mu.Unlock()
+			outText := u.OutputText()
+			a.addCLIEvent(run, CLIRunEvent{
+				Kind:   "result",
+				Tool:   name,
+				CallID: id,
+				Text:   cliClip(outText, cliRunTextMax),
+				Failed: u.ToolFailed(),
+			})
+		}
+	}
+
+	onPermission := func(pctx context.Context, req acp.PermissionRequest) acp.PermissionDecision {
+		toolName := firstNonEmpty(req.ToolCall.Name, req.ToolCall.Kind, "tool")
+		if o.ReadOnly {
+			if acpReadOnlyAllowed(req.ToolCall) {
+				return acp.PermissionDecision{Allow: true}
+			}
+			a.addCLIEvent(run, CLIRunEvent{Kind: "note", Tool: toolName, Text: "blocked in read-only mode", Failed: true})
+			return acp.PermissionDecision{Allow: false}
+		}
+		if !run.Ask {
+			return acp.PermissionDecision{Allow: true}
+		}
+		allowed, _ := a.approveCLITool(pctx, run.ID, toolName, req.ToolCall.ToolInput())
+		return acp.PermissionDecision{Allow: allowed, Cancel: pctx.Err() != nil}
+	}
+
+	onStderr := func(line string) {
+		slog.Debug("acp stderr", "agent", run.Agent, "run", run.ID, "line", cliClip(line, 240))
+		mu.Lock()
+		stderrLast = line
+		stderrCount++
+		n := stderrCount
+		mu.Unlock()
+		if n <= cliStderrEvents {
+			a.addCLIEvent(run, CLIRunEvent{Kind: "note", Text: cliClip(line, 300)})
+		}
+	}
+
+	args := a.acpStartArgs(run.Agent, run.Ask, o.ReadOnly)
+	client, err := acp.Start(ctx, acp.Config{
+		Binary:       binary,
+		Args:         args,
+		Dir:          run.Cwd,
+		Env:          envList,
+		ClientName:   "superleo",
+		ClientVer:    "1.0.0",
+		OnUpdate:     onUpdate,
+		OnPermission: onPermission,
+		OnStderr:     onStderr,
+	})
+	if err != nil {
+		a.finishCLIRun(run, func(r *CLIRun) {
+			r.State, r.Error = "failed", fmt.Sprintf("could not start %s acp: %v", run.Agent, err)
+		})
+		return
+	}
+	defer client.Close()
+
+	s := a.cliStore()
+	s.mu.Lock()
+	run.PID = client.PID()
+	s.mu.Unlock()
+
+	if _, err := client.Initialize(ctx); err != nil {
+		a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
+		return
+	}
+
+	var mcpServers []acp.MCPServer
+	var sysPrompt string
+	if o.Queen != nil {
+		mcpServers = acpMCPServersFromKit(o.Queen)
+		sysPrompt = o.Queen.SystemPrompt
+	}
+
+	var sess acp.SessionResult
+	if run.Session != "" {
+		sess, err = client.LoadSession(ctx, acp.LoadSessionParams{
+			SessionID:          run.Session,
+			Cwd:                run.Cwd,
+			MCPServers:         mcpServers,
+			AppendSystemPrompt: sysPrompt,
+		})
+		if err != nil {
+			slog.Warn("acp session/load failed; starting fresh session", "agent", run.Agent, "session", run.Session, "error", err)
+			sess, err = client.NewSession(ctx, acp.NewSessionParams{
+				Cwd:                run.Cwd,
+				MCPServers:         mcpServers,
+				AppendSystemPrompt: sysPrompt,
+			})
+		}
+	} else {
+		sess, err = client.NewSession(ctx, acp.NewSessionParams{
+			Cwd:                run.Cwd,
+			MCPServers:         mcpServers,
+			AppendSystemPrompt: sysPrompt,
+		})
+	}
+	if err != nil {
+		a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
+		return
+	}
+	if sess.SessionID != "" {
+		s.mu.Lock()
+		run.Session = sess.SessionID
+		payload := runPayload(run)
+		s.mu.Unlock()
+		a.emit("cli:run", payload)
+	}
+
+	if o.ReadOnly {
+		if err := client.SetMode(ctx, sess.SessionID, "plan"); err != nil {
+			slog.Warn("acp set_mode plan failed", "agent", run.Agent, "error", err)
+		}
+	}
+	if run.Model != "" {
+		if err := client.SetModel(ctx, sess.SessionID, run.Model); err != nil {
+			a.finishACPWithError(run, ctx, fmt.Errorf("model %s: %w", run.Model, err), &mu, &stderrLast)
+			return
+		}
+	}
+
+	res, err := client.Prompt(ctx, sess.SessionID, run.Prompt)
+	flushText()
+	mu.Lock()
+	answer := strings.TrimSpace(fullAnswer.String())
+	errTail := stderrLast
+	mu.Unlock()
+
+	if err != nil {
+		a.finishCLIRun(run, func(r *CLIRun) {
+			r.In = int(res.Usage.InputTokens + res.Usage.CachedReadTokens)
+			r.Out = int(res.Usage.OutputTokens + res.Usage.ThoughtTokens)
+			if answer != "" {
+				r.Summary = cliClip(answer, cliRunTextMax)
+			}
+			switch {
+			case errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled:
+				r.State, r.Error = "cancelled", "stopped"
+			case errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded:
+				r.State, r.Error = "failed", "timed out"
+			default:
+				r.State, r.Error = "failed", firstNonEmpty(err.Error(), errTail)
+			}
+		})
+		return
+	}
+
+	a.finishCLIRun(run, func(r *CLIRun) {
+		r.In = int(res.Usage.InputTokens + res.Usage.CachedReadTokens)
+		r.Out = int(res.Usage.OutputTokens + res.Usage.ThoughtTokens)
+		if answer != "" {
+			r.Summary = cliClip(answer, cliRunTextMax)
+		}
+		if res.StopReason == "cancelled" {
+			r.State, r.Error = "cancelled", "stopped"
+		} else {
+			r.State = "done"
+		}
+	})
+}
+
+func (a *App) acpStartArgs(agent string, ask, readOnly bool) []string {
+	if a.acpArgsFn != nil {
+		return a.acpArgsFn(agent, ask, readOnly)
+	}
+	return acpArgsFor(agent, ask, readOnly)
+}
+
+func (a *App) finishACPWithError(run *CLIRun, ctx context.Context, err error, mu *sync.Mutex, stderrLast *string) {
+	mu.Lock()
+	tail := *stderrLast
+	mu.Unlock()
+	a.finishCLIRun(run, func(r *CLIRun) {
+		switch {
+		case errors.Is(err, context.Canceled) || ctx.Err() == context.Canceled:
+			r.State, r.Error = "cancelled", "stopped"
+		case errors.Is(err, context.DeadlineExceeded) || ctx.Err() == context.DeadlineExceeded:
+			r.State, r.Error = "failed", "timed out"
+		default:
+			msg := err.Error()
+			if tail != "" && !strings.Contains(msg, tail) {
+				msg += ": " + cliClip(tail, 200)
+			}
+			r.State, r.Error = "failed", msg
+		}
+	})
+}
+
+func acpToolDetail(u acp.Update) string {
+	if t := strings.TrimSpace(u.Title); t != "" {
+		return cliClip(t, 120)
+	}
+	_, detail, _ := toolCallParts(map[string]any{"name": u.Name, "input": u.ToolInput()})
+	return detail
+}
+
+// acpReadOnlyAllowed reports whether an ACP permission request is purely read-only.
+func acpReadOnlyAllowed(tc acp.Update) bool {
+	switch strings.ToLower(tc.Kind) {
+	case "read", "search", "think", "fetch":
+		return true
+	case "edit", "write", "delete", "execute":
+		return false
+	}
+	switch strings.ToLower(tc.Name) {
+	case "read_file", "view_file", "grep_search", "find_by_name", "list_dir", "ls", "read", "glob", "grep":
+		return true
+	}
+	return false
+}
+
+var acpEnvVarRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
+func expandACPEnv(s string, env map[string]string) string {
+	return acpEnvVarRe.ReplaceAllStringFunc(s, func(m string) string {
+		key := m[2 : len(m)-1]
+		if v, ok := env[key]; ok {
+			return v
+		}
+		if v, ok := os.LookupEnv(key); ok {
+			return v
+		}
+		return m
+	})
+}
+
+// acpMCPServersFromKit translates QueenKit's Claude-shaped MCP entries into
+// ACP session/new mcpServers entries, resolving ${VAR} placeholders from
+// kit.Env in memory so secrets never appear on argv.
+func acpMCPServersFromKit(kit *QueenKit) []acp.MCPServer {
+	if kit == nil || len(kit.Servers) == 0 {
+		return nil
+	}
+	out := make([]acp.MCPServer, 0, len(kit.Servers))
+	for _, name := range sortedNames(kit.Servers) {
+		e, _ := kit.Servers[name].(map[string]any)
+		if e == nil {
+			continue
+		}
+		if u, _ := e["url"].(string); strings.TrimSpace(u) != "" {
+			srv := acp.MCPServer{
+				Type: "http",
+				Name: name,
+				URL:  expandACPEnv(strings.TrimSpace(u), kit.Env),
+			}
+			if hdrs, _ := e["headers"].(map[string]any); len(hdrs) > 0 {
+				for _, hk := range sortedNames(hdrs) {
+					if hv, ok := hdrs[hk].(string); ok {
+						srv.Headers = append(srv.Headers, acp.HTTPHeader{
+							Name:  hk,
+							Value: expandACPEnv(hv, kit.Env),
+						})
+					}
+				}
+			}
+			out = append(out, srv)
+			continue
+		}
+		if cmd, _ := e["command"].(string); strings.TrimSpace(cmd) != "" {
+			srv := acp.MCPServer{
+				Name:    name,
+				Command: expandACPEnv(strings.TrimSpace(cmd), kit.Env),
+			}
+			if rawArgs, ok := e["args"].([]any); ok {
+				for _, a := range rawArgs {
+					if s, ok := a.(string); ok {
+						srv.Args = append(srv.Args, expandACPEnv(s, kit.Env))
+					}
+				}
+			} else if strArgs, ok := e["args"].([]string); ok {
+				for _, s := range strArgs {
+					srv.Args = append(srv.Args, expandACPEnv(s, kit.Env))
+				}
+			}
+			if envRaw, _ := e["env"].(map[string]any); len(envRaw) > 0 {
+				for _, ek := range sortedNames(envRaw) {
+					if ev, ok := envRaw[ek].(string); ok {
+						srv.Env = append(srv.Env, acp.EnvVar{
+							Name:  ek,
+							Value: expandACPEnv(ev, kit.Env),
+						})
+					}
+				}
+			}
+			out = append(out, srv)
+		}
+	}
+	return out
+}
