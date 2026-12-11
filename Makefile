@@ -79,12 +79,14 @@ test:
 
 ## smoke: live end-to-end test against the configured model (needs credentials)
 smoke:
-	SUPERLEO_SMOKE=1 go test ./backend/ -run TestSmokeLive -v -count=1 -timeout 15m
+	SUPERLEO_SMOKE=1 go test ./internal/backend/ -run TestSmokeLive -v -count=1 -timeout 15m
 
-## check: everything CI would run — Go tests plus a frontend typecheck and build
+## check: everything CI would run — Go tests plus a frontend typecheck, build and JS tests
 check: test
 	cd frontend && npx tsc --noEmit
 	cd frontend && npm run build
+	cd frontend && npm run test:desktop
+	node --test extension/test/background.test.mjs
 
 ## fmt: gofmt the Go sources
 fmt:

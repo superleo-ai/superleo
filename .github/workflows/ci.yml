@@ -97,7 +97,17 @@ jobs:
       # run here is a build nobody checked.
       - name: build
         working-directory: frontend
-        run: npm run build
+        run: npm run build && npm run build:world-embed
+
+      # Pure-Node regression suites for the frontend and the Chrome extension.
+      # Neither takes a second, and leaving them out of CI already let a
+      # deleted view leave a broken test sitting on main unnoticed.
+      - name: desktop regression tests
+        working-directory: frontend
+        run: npm run test:desktop
+
+      - name: extension tests
+        run: node --test extension/test/background.test.mjs
 
   desktop:
     name: Desktop build

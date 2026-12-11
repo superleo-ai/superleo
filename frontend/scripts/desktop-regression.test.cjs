@@ -76,11 +76,13 @@ test('extensions renders one selected tab and the matching management view',()=>
  }
 });
 
-test('calendar agenda renders stored meetings with time, location and participants',()=>{
+test('schedule month calendar and in-progress panel render chosen day and progress',()=>{
  i18n.setLanguage('zh-CN');
- const Agenda=load('src/views/RecordsView.tsx').CalendarAgenda;
- const html=renderToStaticMarkup(React.createElement(Agenda,{items:[{id:'meeting',title:'与 Rene 的会议',start_at:'2026-10-06T09:00:00+02:00',location:'Zoom',participants:['Rene']}]}));
- assert.match(html,/与 Rene 的会议/);assert.match(html,/Zoom/);assert.match(html,/参会人/);assert.match(html,/datetime="2026-10-06T09:00:00\+02:00"/i);
+ const {MonthCal,InProgress}=load('src/views/ScheduleParts.tsx');
+ const cal=renderToStaticMarkup(React.createElement(MonthCal,{month:'2026-10',sel:'2026-10-06',today:'2026-10-06',counts:new Map([['2026-10-06',2]]),week:false,onMonth(){},onPick(){}}));
+ assert.match(cal,/aria-selected="true"/);assert.match(cal,/sch-mcal/);
+ const prog=renderToStaticMarkup(React.createElement(InProgress,{tasks:[{id:'t1',title:'与 Rene 准备评审',progress:60,status:'open'}],today:'2026-10-06',colorOf:()=>'#2b6cb0',onPick(){}}));
+ assert.match(prog,/与 Rene 准备评审/);assert.match(prog,/60%/);
  i18n.setLanguage('en');
 });
 

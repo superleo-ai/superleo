@@ -4,4 +4,10 @@
 
 const none = () => Promise.reject(new Error("world embed: no core"));
 
+export const AddSchedule = none;
+export const ClearNotifications = none;
+export const MarkNotificationsRead = none;
+export const Notifications = none;
+export const OpenWorkspaceFileExternal = none;
 export const QueenIdentity = none;
+export const UnreadNotifications = none;
