@@ -32,6 +32,11 @@ type MCPServer struct {
 	Env     []EnvVar     `json:"env,omitempty"`
 }
 
+// AuthMethod is one way the agent can be signed in, as initialize lists it.
+type AuthMethod struct {
+	ID string `json:"id"`
+}
+
 // AgentInfo identifies the ACP server implementation.
 type AgentInfo struct {
 	Name    string `json:"name"`
@@ -42,6 +47,7 @@ type AgentInfo struct {
 type InitializeResult struct {
 	ProtocolVersion   int            `json:"protocolVersion"`
 	AgentInfo         AgentInfo      `json:"agentInfo"`
+	AuthMethods       []AuthMethod   `json:"authMethods,omitempty"`
 	AgentCapabilities map[string]any `json:"agentCapabilities"`
 }
 
@@ -50,6 +56,8 @@ type NewSessionParams struct {
 	Cwd                string
 	MCPServers         []MCPServer
 	AppendSystemPrompt string
+	// Meta carries agent-specific _meta fields (e.g. Grok's rules and yoloMode).
+	Meta map[string]any
 }
 
 // LoadSessionParams are the inputs to session/load.
@@ -58,6 +66,7 @@ type LoadSessionParams struct {
 	Cwd                string
 	MCPServers         []MCPServer
 	AppendSystemPrompt string
+	Meta               map[string]any
 }
 
 // ModelInfo describes one available model returned by session/new.

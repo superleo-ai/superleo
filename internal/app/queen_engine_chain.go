@@ -293,7 +293,7 @@ func (a *App) validQueenEngine(next *backend.Settings, prev string) error {
 		}
 		if !e.Enabled {
 			if !canBeQueenEngine(e.Engine) {
-				return fmt.Errorf("%s cannot think for the queen: Claude Code, Codex, pi and Hermes can", e.Engine)
+				return fmt.Errorf("%s cannot think for the queen: %s", e.Engine, queenEngineCan)
 			}
 			continue
 		}
@@ -321,7 +321,7 @@ func (a *App) validQueenEngineOne(next *backend.Settings, engine string) error {
 		agentName = engine
 	}
 	if !canThinkForQueen(agentName) {
-		return fmt.Errorf("%s cannot think for the queen: Claude Code, Codex, pi and Hermes can", engine)
+		return fmt.Errorf("%s cannot think for the queen: %s", engine, queenEngineCan)
 	}
 	label := agentLabel(agentName)
 	if remote {

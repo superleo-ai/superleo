@@ -29,6 +29,15 @@ package app
 //     again; attended, it gets only the queen's servers and hermes's toolset
 //     without a shell.
 
+//   - agy: `agy acp --stdio`, the Agent Client Protocol (cli_acp.go).
+//   - grok: `grok --no-memory agent --no-leader stdio`, the Agent Client
+//     Protocol (cli_acp.go). agentexec has no grok dialect, so the kit is
+//     not applied here: the prompt goes in session/new as rules, the
+//     servers in mcpServers with their secrets filled in there rather than
+//     on the command line, and a permission request comes back as
+//     session/request_permission. Streams as it writes; the next turn
+//     resumes with session/load.
+
 import (
 	"bytes"
 	"crypto/sha256"
@@ -70,9 +79,15 @@ var queenCLIs = map[string]queenCLI{
 	"claude": {Resumes: true, Asks: true, Streams: true, apply: claudeQueen},
 	"codex":  {Resumes: true, Streams: true, apply: codexQueen},
 	"agy":    {Resumes: true, Asks: true, Streams: true, apply: agyQueen},
+	"grok":   {Resumes: true, Asks: true, Streams: true, apply: grokQueen},
 	"pi":     {Resumes: true, Asks: true, Streams: true, apply: piQueen},
 	"hermes": {apply: hermesQueen},
 }
+
+// grokQueen does nothing to the agentexec request. Grok is not driven by
+// agentexec; the ACP runner reads the kit itself (cli_acp.go). The entry
+// exists so the queen's list, traits and checks treat Grok as an engine.
+func grokQueen(*agentexec.Request, *QueenKit, bool, string) error { return nil }
 
 // canThinkForQueen is whether an agent CLI, by its own name, can be the
 // queen's engine.
@@ -92,7 +107,10 @@ func engineCLI(engine string) string {
 
 // queenEngineNames are the CLIs that can think for the queen, in the order
 // they are offered.
-var queenEngineNames = []string{"claude", "codex", "agy", "pi", "hermes"}
+var queenEngineNames = []string{"claude", "codex", "agy", "grok", "pi", "hermes"}
+
+// queenEngineCan is how an error names the engines a person can pick.
+const queenEngineCan = "Claude Code, Codex, Antigravity, Grok, pi and Hermes can"
 
 // claudeMCPArgs are Claude's MCP flags: the servers as JSON on the command
 // line, never as a file — agentexec writes its config into the working

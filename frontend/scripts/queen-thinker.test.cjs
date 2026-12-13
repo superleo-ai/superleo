@@ -17,6 +17,9 @@ test('no engine: SuperLeo thinks, and the model says so', () => {
 
 test('an engine set and nothing answered yet: the engine, not the idle model', () => {
   assert.equal(queenThinker('hermes.mac', ''), 'hermes · mac');
+  assert.equal(queenThinker('grok', ''), 'Grok');
+  assert.equal(queenThinker('grok.mac', ''), 'Grok · mac');
+  assert.equal(queenThinker('agy', ''), 'Antigravity');
 });
 
 test('SuperLeo answered the latest turn in the engine\'s place: SuperLeo, by its model', () => {

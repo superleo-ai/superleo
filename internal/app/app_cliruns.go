@@ -325,7 +325,20 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 		}
 		return CLIRun{}, fmt.Errorf("%s is not connected right now", host)
 	}
-	provider, ext, err := a.cliProvider(agent)
+	var (
+		provider agentexec.Provider
+		ext      backend.ExternalAgents
+		acpBin   string
+		err      error
+	)
+	if isACPAgent(agent) {
+		if o.Queen != nil && !canThinkForQueen(agent) {
+			return CLIRun{}, fmt.Errorf("%s cannot think for the queen", agent)
+		}
+		ext, acpBin, err = a.acpExtAndBinary(agent)
+	} else {
+		provider, ext, err = a.cliProvider(agent)
+	}
 	if err != nil {
 		return CLIRun{}, err
 	}
@@ -353,7 +366,7 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 		run.Base = debate.GitHead(dir)
 	}
 	if isACPAgent(agent) {
-		return a.startACPRun(o, run, ext, acpBinaryOf(agent, ext))
+		return a.startACPRun(o, run, ext, acpBin)
 	}
 
 	req := agentexec.Request{

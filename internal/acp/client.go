@@ -98,11 +98,11 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 	if cfg.ClientVer == "" {
 		cfg.ClientVer = "1.0.0"
 	}
-	life, cancel := context.WithCancel(context.Background())
+	life, cancel := context.WithCancel(ctx)
 	cmd := exec.Command(cfg.Binary, args...)
 	cmd.Dir = cfg.Dir
 	if len(cfg.Env) > 0 {
-		cmd.Env = append(os.Environ(), cfg.Env...)
+		cmd.Env = mergeEnv(os.Environ(), cfg.Env)
 	}
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -169,50 +169,74 @@ func (c *Client) Initialize(ctx context.Context) (InitializeResult, error) {
 	return out, err
 }
 
+// Authenticate signs the session in with a method initialize advertised.
+func (c *Client) Authenticate(ctx context.Context, methodID string) error {
+	return c.call(ctx, "authenticate", map[string]any{
+		"methodId": methodID,
+		"_meta":    map[string]any{"headless": true},
+	}, nil)
+}
+
 // NewSession opens a new ACP session in params.Cwd with optional MCP servers
-// and appended system prompt.
+// and appended system prompt or agent-specific _meta.
 func (c *Client) NewSession(ctx context.Context, p NewSessionParams) (SessionResult, error) {
-	servers := p.MCPServers
-	if servers == nil {
-		servers = []MCPServer{}
-	}
-	params := map[string]any{
-		"cwd":        p.Cwd,
-		"mcpServers": servers,
-	}
-	if s := strings.TrimSpace(p.AppendSystemPrompt); s != "" {
-		params["_meta"] = map[string]any{
-			"antigravity": map[string]any{
-				"systemPrompt": map[string]any{"append": s},
-			},
-		}
-	}
 	var out SessionResult
-	err := c.call(ctx, "session/new", params, &out)
+	err := c.call(ctx, "session/new", sessionParams(p.Cwd, "", p.MCPServers, p.AppendSystemPrompt, p.Meta), &out)
 	return out, err
 }
 
 // LoadSession resumes an existing ACP session by ID.
 func (c *Client) LoadSession(ctx context.Context, p LoadSessionParams) (SessionResult, error) {
-	servers := p.MCPServers
+	var out SessionResult
+	err := c.call(ctx, "session/load", sessionParams(p.Cwd, p.SessionID, p.MCPServers, p.AppendSystemPrompt, p.Meta), &out)
+	return out, err
+}
+
+func sessionParams(cwd, sessionID string, servers []MCPServer, appendPrompt string, extraMeta map[string]any) map[string]any {
 	if servers == nil {
 		servers = []MCPServer{}
 	}
 	params := map[string]any{
-		"sessionId":  p.SessionID,
-		"cwd":        p.Cwd,
+		"cwd":        cwd,
 		"mcpServers": servers,
 	}
-	if s := strings.TrimSpace(p.AppendSystemPrompt); s != "" {
-		params["_meta"] = map[string]any{
-			"antigravity": map[string]any{
-				"systemPrompt": map[string]any{"append": s},
-			},
+	if sessionID != "" {
+		params["sessionId"] = sessionID
+	}
+	meta := map[string]any{}
+	for k, v := range extraMeta {
+		meta[k] = v
+	}
+	if s := strings.TrimSpace(appendPrompt); s != "" {
+		meta["antigravity"] = map[string]any{
+			"systemPrompt": map[string]any{"append": s},
 		}
 	}
-	var out SessionResult
-	err := c.call(ctx, "session/load", params, &out)
-	return out, err
+	if len(meta) > 0 {
+		params["_meta"] = meta
+	}
+	return params
+}
+
+// mergeEnv lays overrides over base so an entry in overrides replaces any
+// existing variable with the same name instead of losing to the first match.
+func mergeEnv(base, overrides []string) []string {
+	overKeys := make(map[string]struct{}, len(overrides))
+	for _, kv := range overrides {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			overKeys[k] = struct{}{}
+		}
+	}
+	out := make([]string, 0, len(base)+len(overrides))
+	for _, kv := range base {
+		if k, _, ok := strings.Cut(kv, "="); ok {
+			if _, replaced := overKeys[k]; replaced {
+				continue
+			}
+		}
+		out = append(out, kv)
+	}
+	return append(out, overrides...)
 }
 
 // SetMode switches the active execution mode (e.g. "default", "auto", "plan").
@@ -309,7 +333,7 @@ func (c *Client) call(ctx context.Context, method string, params any, out any) e
 		if resp.Err != nil {
 			return resp.Err
 		}
-		if out != nil && len(resp.Result) > 0 {
+		if out != nil && len(resp.Result) > 0 && string(resp.Result) != "null" {
 			if err := json.Unmarshal(resp.Result, out); err != nil {
 				return fmt.Errorf("acp %s: decode result: %w", method, err)
 			}
@@ -382,7 +406,7 @@ func (c *Client) readLoop(r io.Reader) {
 		close(c.done)
 	}()
 
-	br := bufio.NewReaderSize(r, 64*1024)
+	br := bufio.NewReaderSize(r, 1<<20)
 	for {
 		line, err := br.ReadBytes('\n')
 		line = bytes.TrimSpace(line)
@@ -413,7 +437,7 @@ func normalizeID(raw json.RawMessage) string {
 
 func (c *Client) handleLine(line []byte) {
 	var env rpcEnvelope
-	if err := json.Unmarshal(line, &env); err != nil {
+	if err := json.Unmarshal(line, &env); err != nil || (env.JSONRPC == "" && env.Method == "" && len(env.ID) == 0) {
 		return
 	}
 	hasID := len(bytes.TrimSpace(env.ID)) > 0 && string(bytes.TrimSpace(env.ID)) != "null"

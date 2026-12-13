@@ -206,7 +206,7 @@ func TestLsofCwdParses(t *testing.T) {
 }
 
 func TestEveryOfferedCLIIsLookedFor(t *testing.T) {
-	want := []string{"agy", "claude", "codex", "copilot", "cursor-agent", "goose", "hermes", "kimi", "opencode", "pi"}
+	want := []string{"agy", "claude", "codex", "copilot", "cursor-agent", "goose", "grok", "hermes", "kimi", "opencode", "pi"}
 	var miss []string
 	for _, c := range want {
 		if !knownProcCLI(c) {

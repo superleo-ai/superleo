@@ -417,7 +417,7 @@ func TestCodexPiAndHermesThinkForTheQueen(t *testing.T) {
 func TestCodexPiAndHermesCanBeTheEngineWhenThere(t *testing.T) {
 	t.Setenv("SUPERLEO_HOME", t.TempDir())
 	a := &App{settings: &backend.Settings{}}
-	for _, name := range []string{"codex", "pi", "hermes"} {
+	for _, name := range []string{"codex", "grok", "pi", "hermes"} {
 		bin, _ := fakeAgent(t, name, "")
 		on := backend.ExternalAgents{Enabled: true, Binaries: map[string]string{name: bin}}
 		if err := a.validQueenEngine(&backend.Settings{ExternalAgents: on, Hive: backend.HiveSettings{QueenEngine: name}}, ""); err != nil {
@@ -437,7 +437,7 @@ func TestCodexPiAndHermesCanBeTheEngineWhenThere(t *testing.T) {
 // The first start offers every CLI that can think, and choosing one makes
 // it the queen's engine.
 func TestAFirstStartOffersAndTakesEveryEngine(t *testing.T) {
-	for _, name := range []string{"codex", "pi", "hermes"} {
+	for _, name := range []string{"codex", "grok", "pi", "hermes"} {
 		bin, _ := fakeAgent(t, name, "")
 		a := onboardingApp(t, backend.Settings{WorkspaceDir: t.TempDir(),
 			ExternalAgents: backend.ExternalAgents{Binaries: map[string]string{name: bin}}}, true)

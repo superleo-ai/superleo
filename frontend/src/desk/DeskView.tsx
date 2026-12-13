@@ -616,7 +616,7 @@ function Controls({ current, run, dash, busy, onOpenHive, onOpenStats }: { curre
  *  already carry the machine. */
 export const runName = (r: { agent: string; remote?: string }) => (r.agent.includes(".") || !r.remote ? r.agent : `${r.agent}.${r.remote}`);
 
-const agentName = (a: string) => (a.startsWith("claude") ? "Claude Code" : a.startsWith("codex") ? "Codex" : a);
+const agentName = (a: string) => (a.startsWith("claude") ? "Claude Code" : a.startsWith("codex") ? "Codex" : a.startsWith("grok") ? "Grok" : a.startsWith("agy") ? "Antigravity" : a);
 
 function useRunSession(id?: string) {
   const run = useRun(id ?? "");

@@ -1,7 +1,10 @@
 package app
 
 import (
+	"context"
 	"maps"
+	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -37,7 +40,7 @@ func installedCLIs(overrides map[string]string) []agentexec.Installed {
 // the Gemini CLI went with Gemini (Antigravity is Google's sign-in now).
 var retiredCLIs = map[string]bool{"gemini": true}
 
-var clis = &cliDiscovery{discover: agentexec.Discover}
+var clis = &cliDiscovery{discover: discoverAgents}
 
 const cliDiscoveryFresh = time.Minute
 
@@ -90,4 +93,46 @@ func overridesKey(overrides map[string]string) string {
 		b.WriteString(name + "=" + overrides[name] + "\n")
 	}
 	return b.String()
+}
+
+// discoverAgents is agentexec.Discover plus Grok. agentexec drops a name it
+// has no dialect for, and it has none for Grok: Grok is driven over ACP
+// (cli_acp.go), not by that library.
+func discoverAgents(overrides map[string]string) []agentexec.Installed {
+	return appendGrok(agentexec.Discover(overrides), overrides)
+}
+
+func appendGrok(found []agentexec.Installed, overrides map[string]string) []agentexec.Installed {
+	for _, c := range found {
+		if c.Name == "grok" {
+			return found
+		}
+	}
+	bin := strings.TrimSpace(overrides["grok"])
+	if bin == "" {
+		p, err := exec.LookPath("grok")
+		if err != nil {
+			return found
+		}
+		bin = p
+	}
+	st, err := os.Stat(bin)
+	if err != nil || st.IsDir() {
+		return found
+	}
+	return append(found, agentexec.Installed{
+		Name: "grok", Binary: bin, Version: grokVersion(bin), Streaming: true, Resume: true,
+	})
+}
+
+// grokVersion asks the binary. An empty answer still lists it: a version
+// that could not be read is not the same as a binary that is not there.
+func grokVersion(bin string) string {
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, bin, "--version").Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
 }

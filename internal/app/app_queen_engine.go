@@ -3,7 +3,7 @@ package app
 // The queen's engine: who thinks for her when a person talks to her.
 //
 // By default that is this app's own model. Settings → Hive → Queen engine can
-// hand it to an agent CLI instead — Claude Code, Codex, pi or Hermes, here
+// hand it to an agent CLI instead — Claude Code, Codex, Antigravity, Grok, pi or Hermes, here
 // ("codex") or on a linked machine ("codex.mac") — and SuperLeo keeps
 // everything around the thinking:
 // the conversation and its history, the stream to every client, approvals,

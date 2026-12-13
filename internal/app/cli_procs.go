@@ -43,7 +43,7 @@ const (
 // procCLIs are the CLIs looked for, by the names their programs go by.
 var procCLIs = map[string]string{
 	"agy": "agy", "claude": "claude", "codex": "codex", "copilot": "copilot",
-	"cursor-agent": "cursor-agent", "goose": "goose",
+	"cursor-agent": "cursor-agent", "goose": "goose", "grok": "grok",
 	"hermes": "hermes", "kimi": "kimi", "opencode": "opencode", "pi": "pi",
 	"openclaw": "openclaw", "openclaw-gateway": "openclaw",
 }

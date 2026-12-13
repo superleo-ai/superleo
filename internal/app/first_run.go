@@ -3,7 +3,7 @@ package app
 // The desktop app's first start. Someone who downloads it should be talking
 // to it in a minute, so the window asks two things and SuperLeo does the
 // rest: may it look for the AI agents on this Mac (OnboardingNeeded,
-// DetectAgents), and should one of them — Claude Code, Codex, pi or Hermes,
+// DetectAgents), and should one of them — Claude Code, Codex, Antigravity, Grok, pi or Hermes,
 // signed in on the person's own account — be the one it thinks with
 // (FinishOnboarding).
 // Nothing is looked for, and nothing chosen, before the person says so; the
@@ -54,8 +54,8 @@ type DetectedAgent struct {
 	Path  string `json:"path"`
 	// SignedIn is whether it says it is signed in; nil when it cannot say.
 	SignedIn *bool `json:"signedIn,omitempty"`
-	// CanBeDefault is whether SuperLeo can think with it: Claude Code, Codex,
-	// pi or Hermes (queenCLIs).
+	// CanBeDefault is whether SuperLeo can think with it (queenCLIs):
+	// Claude Code, Codex, Antigravity, Grok, pi or Hermes.
 	CanBeDefault bool `json:"canBeDefault"`
 }
 
@@ -102,7 +102,7 @@ func (a *App) DetectAgents() []DetectedAgent {
 }
 
 // FinishOnboarding records the person's answers: engine is the agent to
-// think with ("claude", "codex", "pi", "hermes", or "" for none), and agents whether SuperLeo may hand
+// think with ("claude", "codex", "agy", "grok", "pi", "hermes", or "" for none), and agents whether SuperLeo may hand
 // work to the agents it found. The questions are not asked again.
 func (a *App) FinishOnboarding(engine string, agents bool) error {
 	a.mu.Lock()
@@ -146,7 +146,7 @@ func (a *App) FinishOnboarding(engine string, agents bool) error {
 var agentLabels = map[string]string{
 	"claude": "Claude Code", "codex": "Codex", "opencode": "opencode", "pi": "pi",
 	"goose": "Goose", "copilot": "GitHub Copilot", "cursor-agent": "Cursor", "kimi": "Kimi", "agy": "Antigravity",
-	"hermes": "Hermes", "openclaw": "OpenClaw",
+	"hermes": "Hermes", "openclaw": "OpenClaw", "grok": "Grok",
 }
 
 func agentLabel(name string) string {
@@ -195,6 +195,19 @@ var signedInChecks = map[string]func(bin string) bool{
 	// A provider with a key in its config, or a credential `opencode auth`
 	// saved: either is something to think with.
 	"opencode": func(string) bool { return opencodeHasKey(opencodeConfigDir()) },
+	// A cached login (grok login) or an xAI key in the environment. The file
+	// is only looked at, never read: it holds the login.
+	"grok": func(string) bool {
+		if os.Getenv("XAI_API_KEY") != "" {
+			return true
+		}
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		st, err := os.Stat(filepath.Join(home, ".grok", "auth.json"))
+		return err == nil && !st.IsDir() && st.Size() > 0
+	},
 }
 
 // opencodeHasKey reports whether opencode has a model it can call: a

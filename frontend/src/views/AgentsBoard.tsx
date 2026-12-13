@@ -106,7 +106,7 @@ interface Card {
   terms: number;
 }
 
-const AVATAR: Record<string, string> = { claude: "cl", codex: "cx", hermes: "he", opencode: "oc", openclaw: "ow", pi: "π", gemini: "ge", copilot: "co", kimi: "ki", goose: "go", agy: "ag", qwen: "qw", cursor: "cu" };
+const AVATAR: Record<string, string> = { claude: "cl", codex: "cx", grok: "gk", hermes: "he", opencode: "oc", openclaw: "ow", pi: "π", gemini: "ge", copilot: "co", kimi: "ki", goose: "go", agy: "ag", qwen: "qw", cursor: "cu" };
 const avatar = (name: string) => AVATAR[name.split(".")[0].toLowerCase()] ?? name.replace(/^superleo-/, "").slice(0, 2).toLowerCase();
 const isBusy = (s?: string) => s === "working" || s === "waiting" || s === "running";
 const isGone = (s?: string) => s === "lost" || s === "down" || s === "failed" || s === "standby-unready";

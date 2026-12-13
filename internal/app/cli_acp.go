@@ -1,7 +1,7 @@
 package app
 
 // Native Agent Client Protocol (ACP) runner for agent CLIs that speak ACP over
-// stdio JSON-RPC (starting with Antigravity: `agy acp --stdio`).
+// stdio JSON-RPC (Antigravity `agy acp --stdio` and Grok `grok agent stdio`).
 //
 // Unlike one-shot stream-json CLIs, ACP gives SuperLeo native streaming chunks,
 // session/load resume, graceful session/cancel, MCP server injection on
@@ -26,22 +26,104 @@ import (
 )
 
 // isACPAgent reports whether agent is driven natively over ACP stdio JSON-RPC.
-func isACPAgent(agent string) bool { return agent == "agy" }
+func isACPAgent(agent string) bool { return agent == "agy" || agent == "grok" }
 
 // acpBinaryOf resolves the executable path for an ACP agent.
-func acpBinaryOf(agent string, ext backend.ExternalAgents) string {
+func acpBinaryOf(agent string, ext backend.ExternalAgents) (string, error) {
 	if p := strings.TrimSpace(ext.Binaries[agent]); p != "" {
-		return p
+		st, err := os.Stat(p)
+		if err != nil || st.IsDir() {
+			return "", fmt.Errorf("%s is not installed here", agent)
+		}
+		return p, nil
 	}
 	for _, c := range installedCLIs(ext.Binaries) {
 		if c.Name == agent && c.Binary != "" {
-			return c.Binary
+			return c.Binary, nil
 		}
 	}
 	if p, err := exec.LookPath(agent); err == nil {
-		return p
+		return p, nil
 	}
-	return agent
+	return "", fmt.Errorf("%s is not installed here", agent)
+}
+
+// acpExtAndBinary checks ExternalAgents settings and resolves the binary for
+// an ACP agent without going through agentexec's provider registry (which has
+// no dialect for Grok).
+func (a *App) acpExtAndBinary(agent string) (backend.ExternalAgents, string, error) {
+	a.mu.Lock()
+	var ext backend.ExternalAgents
+	if a.settings != nil {
+		ext = a.settings.ExternalAgents
+	}
+	a.mu.Unlock()
+	if !ext.Enabled {
+		return ext, "", errors.New("agent CLIs are switched off in Settings (External agents)")
+	}
+	for _, d := range ext.Disabled {
+		if strings.EqualFold(strings.TrimSpace(d), agent) {
+			return ext, "", fmt.Errorf("%s is switched off here (external_agents.disabled)", agent)
+		}
+	}
+	bin, err := acpBinaryOf(agent, ext)
+	if err != nil {
+		return ext, "", err
+	}
+	return ext, bin, nil
+}
+
+// grokACPArgs is the argv after the grok binary. --no-memory is a top-level
+// flag, so it comes before agent; --model and --always-approve are agent
+// flags, so they come before stdio. Read-only does not pass --always-approve:
+// the permission callback refuses anything that is not a read.
+func grokACPArgs(model string, ask, readOnly bool) []string {
+	args := []string{"--no-memory", "agent", "--no-leader"}
+	if m := strings.TrimSpace(model); m != "" {
+		args = append(args, "--model", m)
+	}
+	if !ask && !readOnly {
+		args = append(args, "--always-approve")
+	}
+	return append(args, "stdio")
+}
+
+// grokAuthMethod picks how to sign the ACP session in, from the methods
+// initialize advertised. cached_token uses the login from `grok login`;
+// xai.api_key is used only when advertised and XAI_API_KEY is set. No methods
+// means the server is already signed in and authenticate is skipped.
+func grokAuthMethod(methods []acp.AuthMethod) (string, error) {
+	if len(methods) == 0 {
+		return "", nil
+	}
+	have := map[string]bool{}
+	for _, m := range methods {
+		have[m.ID] = true
+	}
+	if have["cached_token"] {
+		return "cached_token", nil
+	}
+	if have["xai.api_key"] && os.Getenv("XAI_API_KEY") != "" {
+		return "xai.api_key", nil
+	}
+	return "", errors.New("grok is not signed in; run grok login first")
+}
+
+// grokSessionMeta is the _meta object Grok's session/new and session/load take.
+// rules is appended to grok's own prompt; yoloMode is per-session always-approve
+// for unattended runs.
+func grokSessionMeta(systemPrompt string, ask, readOnly bool) map[string]any {
+	meta := map[string]any{}
+	if p := strings.TrimSpace(systemPrompt); p != "" {
+		meta["rules"] = p
+	}
+	if !ask && !readOnly {
+		meta["yoloMode"] = true
+	}
+	if len(meta) == 0 {
+		return nil
+	}
+	return meta
 }
 
 // acpArgsFor builds the CLI arguments for starting an ACP stdio server.
@@ -138,6 +220,8 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 
 	onUpdate := func(u acp.Update) {
 		switch u.SessionUpdate {
+		case "agent_thought_chunk":
+			return
 		case "agent_message_chunk":
 			if t := u.ChunkText(); t != "" {
 				mu.Lock()
@@ -217,7 +301,7 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		}
 	}
 
-	args := a.acpStartArgs(run.Agent, run.Ask, o.ReadOnly, o.Queen != nil)
+	args := a.acpStartArgs(run.Agent, run.Model, run.Ask, o.ReadOnly, o.Queen != nil)
 	client, err := acp.Start(ctx, acp.Config{
 		Binary:       binary,
 		Args:         args,
@@ -242,9 +326,23 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 	run.PID = client.PID()
 	s.mu.Unlock()
 
-	if _, err := client.Initialize(ctx); err != nil {
+	initRes, err := client.Initialize(ctx)
+	if err != nil {
 		a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
 		return
+	}
+	if run.Agent == "grok" {
+		method, err := grokAuthMethod(initRes.AuthMethods)
+		if err != nil {
+			a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
+			return
+		}
+		if method != "" {
+			if err := client.Authenticate(ctx, method); err != nil {
+				a.finishACPWithError(run, ctx, fmt.Errorf("could not sign grok in: %w", err), &mu, &stderrLast)
+				return
+			}
+		}
 	}
 
 	var mcpServers []acp.MCPServer
@@ -254,27 +352,38 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		sysPrompt = o.Queen.SystemPrompt
 	}
 
+	var appendPrompt string
+	var meta map[string]any
+	if run.Agent == "grok" {
+		meta = grokSessionMeta(sysPrompt, run.Ask, o.ReadOnly)
+	} else {
+		appendPrompt = sysPrompt
+	}
+
 	var sess acp.SessionResult
 	if run.Session != "" {
 		sess, err = client.LoadSession(ctx, acp.LoadSessionParams{
 			SessionID:          run.Session,
 			Cwd:                run.Cwd,
 			MCPServers:         mcpServers,
-			AppendSystemPrompt: sysPrompt,
+			AppendSystemPrompt: appendPrompt,
+			Meta:               meta,
 		})
 		if err != nil {
 			slog.Warn("acp session/load failed; starting fresh session", "agent", run.Agent, "session", run.Session, "error", err)
 			sess, err = client.NewSession(ctx, acp.NewSessionParams{
 				Cwd:                run.Cwd,
 				MCPServers:         mcpServers,
-				AppendSystemPrompt: sysPrompt,
+				AppendSystemPrompt: appendPrompt,
+				Meta:               meta,
 			})
 		}
 	} else {
 		sess, err = client.NewSession(ctx, acp.NewSessionParams{
 			Cwd:                run.Cwd,
 			MCPServers:         mcpServers,
-			AppendSystemPrompt: sysPrompt,
+			AppendSystemPrompt: appendPrompt,
+			Meta:               meta,
 		})
 	}
 	if err != nil {
@@ -289,15 +398,17 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		a.emit("cli:run", payload)
 	}
 
-	if o.ReadOnly {
-		if err := client.SetMode(ctx, sess.SessionID, "plan"); err != nil {
-			slog.Warn("acp set_mode plan failed", "agent", run.Agent, "error", err)
+	if run.Agent != "grok" {
+		if o.ReadOnly {
+			if err := client.SetMode(ctx, sess.SessionID, "plan"); err != nil {
+				slog.Warn("acp set_mode plan failed", "agent", run.Agent, "error", err)
+			}
 		}
-	}
-	if run.Model != "" {
-		if err := client.SetModel(ctx, sess.SessionID, run.Model); err != nil {
-			a.finishACPWithError(run, ctx, fmt.Errorf("model %s: %w", run.Model, err), &mu, &stderrLast)
-			return
+		if run.Model != "" {
+			if err := client.SetModel(ctx, sess.SessionID, run.Model); err != nil {
+				a.finishACPWithError(run, ctx, fmt.Errorf("model %s: %w", run.Model, err), &mu, &stderrLast)
+				return
+			}
 		}
 	}
 
@@ -333,7 +444,7 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		if answer != "" {
 			r.Summary = cliClip(answer, cliRunTextMax)
 		}
-		if res.StopReason == "cancelled" {
+		if res.StopReason == "cancelled" || res.StopReason == "canceled" {
 			r.State, r.Error = "cancelled", "stopped"
 		} else {
 			r.State = "done"
@@ -341,9 +452,12 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 	})
 }
 
-func (a *App) acpStartArgs(agent string, ask, readOnly, queen bool) []string {
+func (a *App) acpStartArgs(agent, model string, ask, readOnly, queen bool) []string {
 	if a.acpArgsFn != nil {
 		return a.acpArgsFn(agent, ask, readOnly)
+	}
+	if agent == "grok" {
+		return grokACPArgs(model, ask, readOnly)
 	}
 	return acpArgsForRun(agent, ask, readOnly, queen)
 }
@@ -355,21 +469,31 @@ func acpQueenToolAllowed(kit *QueenKit, tc acp.Update) bool {
 	if kit == nil || len(kit.Allowed) == 0 {
 		return false
 	}
-	if !strings.EqualFold(strings.TrimSpace(tc.Name), "call_mcp_tool") {
-		return false
+	allowed := allowedServers(kit)
+	name := strings.TrimSpace(tc.Name)
+	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
+		server, _, _ := strings.Cut(rest, "__")
+		if server != "" && allowed[server] {
+			return true
+		}
+		for _, rule := range kit.Allowed {
+			if rule == name {
+				return true
+			}
+		}
 	}
 	in := tc.ToolInput()
 	if len(in) == 0 {
 		return false
 	}
-	server := firstStringField(in, "ServerName", "serverName", "server_name")
+	server := firstStringField(in, "ServerName", "serverName", "server_name", "server")
 	if server == "" {
 		return false
 	}
-	if allowedServers(kit)[server] {
+	if allowed[server] {
 		return true
 	}
-	tool := firstStringField(in, "ToolName", "toolName", "tool_name")
+	tool := firstStringField(in, "ToolName", "toolName", "tool_name", "tool")
 	if tool == "" {
 		return false
 	}
