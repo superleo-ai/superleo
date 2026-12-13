@@ -3,9 +3,11 @@
 import {backend} from '../models';
 import {app} from '../models';
 import {jsontext} from '../models';
+import {debate} from '../models';
 import {agent} from '../models';
 import {mcp} from '../models';
 import {context} from '../models';
+import {turnjournal} from '../models';
 
 export function AddSchedule(arg1:string,arg2:string,arg3:string,arg4:Array<string>):Promise<Record<string, any>>;
 
@@ -83,7 +85,7 @@ export function CodingSessionLog(arg1:string,arg2:string,arg3:string):Promise<ap
 
 export function CodingSessions():Promise<Array<app.CodingSession>>;
 
-export function ContinueDebate(arg1:string):Promise<app.Debate>;
+export function ContinueDebate(arg1:string):Promise<debate.Debate>;
 
 export function ConversationThread(arg1:string):Promise<app.ConversationThread>;
 
@@ -97,9 +99,9 @@ export function Dashboard():Promise<Record<string, any>>;
 
 export function Dashboards():Promise<Array<backend.Dashboard>>;
 
-export function DebateDetail(arg1:string):Promise<app.Debate>;
+export function DebateDetail(arg1:string):Promise<debate.Debate>;
 
-export function Debates():Promise<Array<app.Debate>>;
+export function Debates():Promise<Array<debate.Debate>>;
 
 export function DeleteApprovalRule(arg1:string):Promise<Record<string, any>>;
 
@@ -201,11 +203,11 @@ export function HostStatus():Promise<app.HostInfo>;
 
 export function Hosts():Promise<Array<app.Host>>;
 
-export function ImplementReviewDetail(arg1:string):Promise<app.ImplementReview>;
+export function ImplementReviewDetail(arg1:string):Promise<debate.ImplementReview>;
 
 export function ImplementReviewDiff(arg1:string):Promise<string>;
 
-export function ImplementReviews():Promise<Array<app.ImplementReview>>;
+export function ImplementReviews():Promise<Array<debate.ImplementReview>>;
 
 export function ImportCSV(arg1:string,arg2:string):Promise<string>;
 
@@ -465,9 +467,9 @@ export function StandingWakes(arg1:number):Promise<Array<app.WakeMark>>;
 
 export function StartCLIRun(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean):Promise<app.CLIRun>;
 
-export function StartDebate(arg1:app.DebateRequest):Promise<app.Debate>;
+export function StartDebate(arg1:debate.Request):Promise<debate.Debate>;
 
-export function StartImplementReview(arg1:app.ImplementReviewRequest):Promise<app.ImplementReview>;
+export function StartImplementReview(arg1:debate.ImplementReviewRequest):Promise<debate.ImplementReview>;
 
 export function StartQueenCLIRun(arg1:app.QueenRunRequest):Promise<app.CLIRun>;
 
@@ -505,9 +507,9 @@ export function TraceLines(arg1:string,arg2:number):Promise<Array<string>>;
 
 export function TryCodingTool(arg1:string,arg2:app.CodingToolEdit):Promise<app.CodingToolTry>;
 
-export function TurnTrace(arg1:string):Promise<app.TurnTrace>;
+export function TurnTrace(arg1:string):Promise<turnjournal.TurnTrace>;
 
-export function TurnTraces(arg1:number):Promise<Array<app.TurnTrace>>;
+export function TurnTraces(arg1:number):Promise<Array<turnjournal.TurnTrace>>;
 
 export function UnlinkSuperLeo(arg1:string):Promise<void>;
 
