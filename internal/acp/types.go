@@ -22,6 +22,10 @@ type EnvVar struct {
 
 // MCPServer describes one MCP server passed to session/new or session/load.
 // HTTP servers set Type="http" and URL; stdio servers set Command and Args.
+// MarshalJSON emits the exact ACP tagged/untagged variant fields so strict
+// schema validators (like Rust's serde untagged McpServer) always receive
+// required empty arrays (`headers: []`, `args: []`, `env: []`) instead of
+// omitted or null fields.
 type MCPServer struct {
 	Type    string       `json:"type,omitempty"`
 	Name    string       `json:"name"`
@@ -30,6 +34,51 @@ type MCPServer struct {
 	Command string       `json:"command,omitempty"`
 	Args    []string     `json:"args,omitempty"`
 	Env     []EnvVar     `json:"env,omitempty"`
+}
+
+// MarshalJSON encodes MCPServer as either an HTTP/SSE variant (requiring
+// headers) or a stdio variant (requiring args and env).
+func (s MCPServer) MarshalJSON() ([]byte, error) {
+	if s.Type == "http" || s.Type == "sse" || strings.TrimSpace(s.URL) != "" {
+		t := s.Type
+		if t == "" {
+			t = "http"
+		}
+		headers := s.Headers
+		if headers == nil {
+			headers = []HTTPHeader{}
+		}
+		return json.Marshal(struct {
+			Type    string       `json:"type"`
+			Name    string       `json:"name"`
+			URL     string       `json:"url"`
+			Headers []HTTPHeader `json:"headers"`
+		}{
+			Type:    t,
+			Name:    s.Name,
+			URL:     s.URL,
+			Headers: headers,
+		})
+	}
+	args := s.Args
+	if args == nil {
+		args = []string{}
+	}
+	env := s.Env
+	if env == nil {
+		env = []EnvVar{}
+	}
+	return json.Marshal(struct {
+		Name    string   `json:"name"`
+		Command string   `json:"command"`
+		Args    []string `json:"args"`
+		Env     []EnvVar `json:"env"`
+	}{
+		Name:    s.Name,
+		Command: s.Command,
+		Args:    args,
+		Env:     env,
+	})
 }
 
 // AuthMethod is one way the agent can be signed in, as initialize lists it.

@@ -412,3 +412,21 @@ func TestLiveAgyACP(t *testing.T) {
 	}
 	fmt.Printf("live agy acp ok: session=%s reply=%q in=%d out=%d\n", sess.SessionID, strings.TrimSpace(text.String()), res.Usage.InputTokens, res.Usage.OutputTokens)
 }
+
+func TestMCPServerMarshalJSONEmitsRequiredEmptyArrays(t *testing.T) {
+	httpRaw, err := json.Marshal(MCPServer{Type: "http", Name: "hive", URL: "http://127.0.0.1:43782/mcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(httpRaw); got != `{"type":"http","name":"hive","url":"http://127.0.0.1:43782/mcp","headers":[]}` {
+		t.Fatalf("http mcp server json: %s", got)
+	}
+
+	stdioRaw, err := json.Marshal(MCPServer{Name: "noted", Command: "/opt/noted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := string(stdioRaw); got != `{"name":"noted","command":"/opt/noted","args":[],"env":[]}` {
+		t.Fatalf("stdio mcp server json: %s", got)
+	}
+}

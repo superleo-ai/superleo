@@ -36,13 +36,17 @@ type Config struct {
 }
 
 type rpcError struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
+	Code    int             `json:"code"`
+	Message string          `json:"message"`
+	Data    json.RawMessage `json:"data,omitempty"`
 }
 
 func (e *rpcError) Error() string {
 	if e == nil {
 		return ""
+	}
+	if d := strings.TrimSpace(string(e.Data)); d != "" && d != "null" {
+		return fmt.Sprintf("acp rpc error %d: %s (%s)", e.Code, e.Message, d)
 	}
 	return fmt.Sprintf("acp rpc error %d: %s", e.Code, e.Message)
 }
