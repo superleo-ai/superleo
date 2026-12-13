@@ -174,6 +174,12 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
   const attention = attentionItems;
   const [draft, setDraft] = useState("");
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  useEffect(() => {
+    const el = composerRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 150)}px`;
+  }, [draft]);
   // @ offers the agents the core knows (hermes, pi, claude.mac, …) and the
   // hive's workers, found by their short names too; a worker's message goes
   // to the queen, who hands it on.
@@ -471,7 +477,7 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
           </div>
           <div ref={endRef} />
         </div>
-        <form className="dk-comp" onSubmit={(e) => { e.preventDefault(); if (!cutOff) send(); }}>
+        <form className="dk-comp" onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) composerRef.current?.focus(); }} onSubmit={(e) => { e.preventDefault(); if (!cutOff) send(); }}>
           <AgentMenu
             matches={mentions.matches}
             active={mentions.active}

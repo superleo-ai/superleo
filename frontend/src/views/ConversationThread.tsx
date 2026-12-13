@@ -197,7 +197,7 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
         </div>
       )}
       {(canReply || (startNew && fresh)) && (
-        <form className="dk-comp" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+        <form className="dk-comp" onClick={(e) => { if (!(e.target as HTMLElement).closest("button")) (e.currentTarget.querySelector("textarea") as HTMLTextAreaElement | null)?.focus(); }} onSubmit={(e) => { e.preventDefault(); void send(); }}>
           <textarea rows={1} value={text} onChange={(e) => setText(e.target.value)} data-testid="conv-input" autoFocus
             placeholder={fresh ? t("New conversation with {name}", { name: who.name(c!) }) : t("Message {name}", { name: who.name(c!) })}
             onCompositionStart={ime.handlers.onCompositionStart} onCompositionEnd={ime.handlers.onCompositionEnd}
