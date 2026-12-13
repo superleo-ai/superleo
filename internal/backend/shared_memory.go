@@ -65,6 +65,10 @@ type readThroughMemoryStore struct {
 	// with the flow on every call (cortex_trace.go). The stores do not own
 	// it; this does.
 	conn *grpc.ClientConn
+	// token is the bearer the brain expects. The memory store attaches it
+	// itself; the tool graph uses the same connection and has to attach it
+	// on its own calls.
+	token string
 
 	foreign sync.Map // memory id → struct{}, ids seen only through extra
 }
@@ -100,7 +104,7 @@ func newSharedMemoryStore(endpoint, token, namespace string, extraNamespaces []s
 		_ = conn.Close()
 		return nil, err
 	}
-	rt := &readThroughMemoryStore{CortexRemoteMemoryStore: primary, conn: conn}
+	rt := &readThroughMemoryStore{CortexRemoteMemoryStore: primary, conn: conn, token: token}
 	seen := map[string]bool{strings.TrimSpace(namespace): true}
 	for _, ns := range extraNamespaces {
 		ns = strings.TrimSpace(ns)

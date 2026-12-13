@@ -53,8 +53,13 @@ type Service struct {
 	// sharedMem is the read-through store handed to agent-go, which does not
 	// close an injected store; nil unless the namespace is a private one.
 	sharedMem *readThroughMemoryStore
-	settings  *Settings
-	store     *lifeStore
+	// toolGraphCancel stops the loop that projects this process's tools into
+	// the brain's capability graph. toolGraphDone closes when that loop has
+	// left, so Close can drop the database after the last write.
+	toolGraphCancel context.CancelFunc
+	toolGraphDone   chan struct{}
+	settings        *Settings
+	store           *lifeStore
 	// files remembers which conversation produced which workspace file, so a
 	// chat shows its own deliverables rather than everything ever written.
 	files *sessionFiles
@@ -592,6 +597,7 @@ func NewService(s *Settings) (*Service, error) {
 	// --- CortexDB data-import + graphrag query + connector tools (best-effort). ---
 	if db, derr := cortexdb.Open(cortexdb.DefaultConfig(filepath.Join(cfg.DataDir(), "cortex.db"))); derr != nil {
 		slog.Warn("cortexdb disabled", "error", derr)
+		out.startToolGraph(nil, out.sharedMem, sharedMCP)
 	} else {
 		out.cortex = db
 		if noModel {
@@ -619,6 +625,7 @@ func NewService(s *Settings) (*Service, error) {
 		if _, e := connectorbridge.Register(svc, db, connector.ToolboxOptions{}); e != nil {
 			slog.Warn("connector tools skipped", "error", e)
 		}
+		out.startToolGraph(db, out.sharedMem, sharedMCP)
 	}
 
 	return out, nil
@@ -639,6 +646,9 @@ func (s *Service) Close() error {
 	if s == nil {
 		return nil
 	}
+	// Before the brain is closed: the loop writes the capability graph into
+	// whichever handle is about to go away.
+	s.stopToolGraph()
 	s.stopBrowser()
 	s.stopDesktop()
 	if s.store != nil {
@@ -1630,6 +1640,19 @@ var deferredToolPatterns = []string{
 	"knowledge_update", "knowledge_delete", "knowledge_get",
 	// Only live during an import, which is a thing the user starts.
 	"importflow_*", "connector_*",
+	// The tool graph and the workflow harness around it. A conversation does
+	// not call these; asking what a tool can do, or which tools chain, searches
+	// for them. skill_* stays out of this list: agent-go names a skill
+	// skill_<id>, and only the CortexDB skill-graph tools belong here.
+	"capability_*", "workflow_*", "dual_graph_*",
+	"skill_save", "skill_discover", "skill_observe", "skill_amend", "skill_rollback",
+	"eval_*", "experience_*", "learning_*", "evolution_*",
+	"memory_tiering", "memory_evolve_neighbors", "memory_idle_maintenance",
+	"memory_conflicts_scan", "memory_conflict_resolve",
+	"graph_link_subject_domain", "execution_audit", "execution_cost_stats",
+	"privacy_*", "graph_retention_apply", "graph_export_page",
+	"verify_claims", "check_against_sources", "search_paths",
+	"graph_health", "graph_statistics", "graph_schema", "graph_cypher_query",
 }
 
 // cliTurnTimeout bounds one turn of a CLI engine standing in for the model.
