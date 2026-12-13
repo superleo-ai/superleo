@@ -42,6 +42,32 @@ export function useWho() {
   }), [q, t]);
 }
 
+type TimeGroup = "Today" | "Yesterday" | "Last 7 days" | "Last 30 days" | "Older";
+
+function timeGroupOf(iso: string, now: Date): TimeGroup {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return "Older";
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const ts = d.getTime();
+  if (ts >= startToday) return "Today";
+  if (ts >= startToday - 86400_000) return "Yesterday";
+  if (ts >= startToday - 7 * 86400_000) return "Last 7 days";
+  if (ts >= startToday - 30 * 86400_000) return "Last 30 days";
+  return "Older";
+}
+
+function groupByTime(items: Conv[]): { label: TimeGroup; items: Conv[] }[] {
+  const now = new Date();
+  const groups: { label: TimeGroup; items: Conv[] }[] = [];
+  for (const c of items) {
+    const label = timeGroupOf(c.at, now);
+    const last = groups[groups.length - 1];
+    if (last && last.label === label) last.items.push(c);
+    else groups.push({ label, items: [c] });
+  }
+  return groups;
+}
+
 /** Only the person's own queen conversations are kept by the core, so only those can be renamed or deleted. */
 const keptByCore = (c: Conv, main: boolean) => c.kind === "queen" && !main;
 
@@ -62,23 +88,20 @@ function Row({ c, on, main, pinned, compact, onOpen, onMenu, renaming, onRename 
       onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) onRename(name); if (e.key === "Escape") onRename(null); }}
       onBlur={() => onRename(name)} data-testid="conv-rename" />
   );
-  // Compact (the chat sidebar): single-line for queen conversations, and a
-  // minimal agent/terminal tag only for non-queen sessions.
+  // Compact (the chat sidebar): clean text-only rows grouped by date.
+  // No repeated icon boxes or per-row timestamps; only show a live dot when
+  // running and a subtle tag for direct worker/agent threads.
   const compactSub = c.kind === "queen"
     ? ""
-    : [who.name(c), c.machine ? bare(c.machine) : "", c.source === "terminal" ? t("Terminal") : ""].filter(Boolean).join(" · ");
+    : [who.name(c), c.machine ? bare(c.machine) : ""].filter(Boolean).join(" · ");
   const body = compact ? (
-    <>
-      <span className="cv2-ico"><Icon size={14} /></span>
-      <span className="cv2-main">
-        <span className="cv2-top">
-          {renaming ? rename : <b className="cv2-ttl" title={title}>{title}</b>}
-          {pinned && <PinIcon size={11} className="cv2-pin" />}
-          {!renaming && <em>{stamp}</em>}
-        </span>
-        {compactSub && <span className="cv2-sub">{compactSub}</span>}
+    <span className="cv2-main">
+      <span className="cv2-top">
+        {renaming ? rename : <b className="cv2-ttl" title={title}>{title}</b>}
+        {c.state === "running" && !renaming && <span className="cv2-live" title={t("Working…")} />}
       </span>
-    </>
+      {compactSub && <span className="cv2-sub">{compactSub}</span>}
+    </span>
   ) : (
     <>
       <span className="cv2-ico"><Icon size={15} /></span>
@@ -208,9 +231,31 @@ export function ConversationList({ openId, onOpen, onDeleted, compact, hideMain,
   }, [load]);
 
   const isMain = (c: Conv) => c.kind === "queen" && c.session === consoleId;
-  const items = (data?.items ?? []).filter((c) => !(hideMain && isMain(c)));
+  const pinnedIds = useMemo(() => new Set(pinned.map((p) => p.id)), [pinned]);
+  const items = (data?.items ?? []).filter((c) => {
+    if (hideMain && isMain(c)) return false;
+    if (compact && (c.kind === "coding" || c.source === "terminal")) return false;
+    if (compact && !needle && pinnedIds.has(c.id)) return false;
+    return true;
+  });
+  const groups = useMemo(() => (compact ? groupByTime(items) : null), [compact, items]);
   const parties = data?.parties ?? [];
   const total = parties.reduce((n, p) => n + p.count, 0);
+
+  const renderRow = (c: Conv) => (
+    <Row key={c.id} c={c} on={openId === c.id} main={isMain(c)} compact={compact}
+      pinned={pinnedIds.has(c.id)}
+      onOpen={() => onOpen(c)}
+      onMenu={(x, y) => setMenu({ c, x, y })}
+      renaming={renaming === c.id}
+      onRename={async (name) => {
+        setRenaming("");
+        if (name === null) return;
+        await RenameChatSession(c.session, name);
+        renamePinned(c.id, name || c.title);
+        load();
+      }} />
+  );
 
   return (
     <div className={`cv2-listbox${compact ? " cv2-compact" : ""}${className ? ` ${className}` : ""}`}>
@@ -242,20 +287,14 @@ export function ConversationList({ openId, onOpen, onDeleted, compact, hideMain,
         {failed && <div className="cv2-empty" role="alert">{failed}</div>}
         {!failed && !data && <SkeletonRows n={7} />}
         {!failed && data && items.length === 0 && <div className="cv2-empty">{t("No conversations")}</div>}
-        {items.map((c) => (
-          <Row key={c.id} c={c} on={openId === c.id} main={isMain(c)} compact={compact}
-            pinned={pinned.some((p) => p.id === c.id)}
-            onOpen={() => onOpen(c)}
-            onMenu={(x, y) => setMenu({ c, x, y })}
-            renaming={renaming === c.id}
-            onRename={async (name) => {
-              setRenaming("");
-              if (name === null) return;
-              await RenameChatSession(c.session, name);
-              renamePinned(c.id, name || c.title);
-              load();
-            }} />
-        ))}
+        {groups
+          ? groups.map((g) => (
+            <div key={g.label} className="cv2-group">
+              <div className="cv2-ghead">{t(g.label)}</div>
+              {g.items.map(renderRow)}
+            </div>
+          ))
+          : items.map(renderRow)}
       </div>
       {menu && <RowMenu c={menu.c} x={menu.x} y={menu.y} main={isMain(menu.c)} minLeft={compact ? 88 : 8}
         pinned={pinned.some((p) => p.id === menu.c.id)} onClose={() => setMenu(null)}
