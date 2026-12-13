@@ -1,13 +1,13 @@
-import { translate, useI18n } from "../lib/i18n";
-import React, { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { PlugIcon, PlusIcon, RefreshCwIcon, SearchIcon, Trash2Icon, XIcon } from "lucide-react";
 import { InstallMCPServer, MCP, RemoveMCPServer, SearchMCPServers } from "../../wailsjs/go/app/App";
 import { mcp } from "../../wailsjs/go/models";
+import { useI18n } from "../lib/i18n";
 import { useImeGuard } from "@/lib/ime";
 import { toast } from "../lib/toasts";
-import { PlugIcon } from "lucide-react";
-import { Skeleton, SkeletonLines, SkeletonRows, SkeletonCards } from "../components/Skeleton";
+import { SkeletonRows } from "../components/Skeleton";
+import "./extensions.css";
 
-/** One installable server from the registry, as SearchMCPServers returns it. */
 interface Candidate {
   name: string;
   title?: string;
@@ -18,7 +18,6 @@ interface Candidate {
   remote_url?: string;
 }
 
-/** Turn a registry name like "io.github.foo/bar" into a usable server name. */
 function shortName(full: string): string {
   const tail = full.split("/").pop() || full;
   return tail.replace(/[^A-Za-z0-9._-]/g, "-");
@@ -29,39 +28,28 @@ export default function MCPView() {
   const ime = useImeGuard();
   const [servers, setServers] = useState<mcp.ServerStatus[]>([]);
   const [loading, setLoading] = useState(true);
-  const [err, setErr] = useState<string>("");
-  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [err, setErr] = useState("");
+  const [selected, setSelected] = useState("");
+  const [toolFilter, setToolFilter] = useState("");
+  const [openTool, setOpenTool] = useState<Record<string, boolean>>({});
+  const [adding, setAdding] = useState(false);
   const [query, setQuery] = useState("");
-  const [results, setResults] = useState<Candidate[] | null>(null);
+  const [results, setResults] = useState<Candidate[]>([]);
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
   const [confirmRemove, setConfirmRemove] = useState("");
-
-  const search = useCallback(async () => {
-    setResults(current => current ?? []);
-    setSearching(true);
-    setNote("");
-    try {
-      const res: any = await SearchMCPServers(query);
-      if (res?.error) setNote(res.error);
-      setResults(Array.isArray(res?.servers) ? res.servers : []);
-    } catch (e: any) {
-      setNote(String(e?.message || e));
-      setResults([]);
-    } finally {
-      setSearching(false);
-    }
-  }, [query]);
 
   const load = useCallback(async () => {
     setLoading(true);
     setErr("");
     try {
       const res = await MCP();
-      setServers(Array.isArray(res) ? res : []);
-    } catch (e: any) {
-      setErr(String(e?.message || e));
+      const list = Array.isArray(res) ? res : [];
+      setServers(list);
+      setSelected((cur) => (cur && list.some((s) => s.name === cur) ? cur : list[0]?.name ?? ""));
+    } catch (e: unknown) {
+      setErr(String((e as Error)?.message || e));
     } finally {
       setLoading(false);
     }
@@ -71,187 +59,257 @@ export default function MCPView() {
     load();
   }, [load]);
 
-  const toggle = (name: string) =>
-    setExpanded((prev) => ({ ...prev, [name]: !prev[name] }));
+  const search = useCallback(async (q: string) => {
+    setSearching(true);
+    setNote("");
+    try {
+      const res = (await SearchMCPServers(q)) as { error?: string; servers?: Candidate[] };
+      if (res?.error) setNote(res.error);
+      setResults(Array.isArray(res?.servers) ? res.servers : []);
+    } catch (e: unknown) {
+      setNote(String((e as Error)?.message || e));
+      setResults([]);
+    } finally {
+      setSearching(false);
+    }
+  }, []);
+
+  const current = useMemo(
+    () => servers.find((s) => s.name === selected) ?? servers[0] ?? null,
+    [servers, selected],
+  );
+
+  const tools = useMemo(() => {
+    const raw = Array.isArray(current?.tools) ? current.tools : [];
+    const q = toolFilter.trim().toLowerCase();
+    if (!q) return raw;
+    return raw.filter(
+      (item) =>
+        item.name.toLowerCase().includes(q) ||
+        (item.description || "").toLowerCase().includes(q),
+    );
+  }, [current, toolFilter]);
+
+  const openAdd = () => {
+    setAdding(true);
+    if (results.length === 0) void search(query);
+  };
 
   return (
-    <div className="view">
-      <div className="view-header with-action">
-        <div>
-          <div className="view-title">MCP{servers.length > 0 ? ` (${servers.length})` : ""}</div>
-          <div className="view-desc">{translate("Model Context Protocol servers SuperLeo connects to for extra tools.")}</div>
-        </div>
-        <div className="vh-actions">
-          <button className="btn ghost sm" onClick={() => (results ? setResults(null) : search())}>
-            {translate(results ? "Close" : "+ Add server")}
+    <div className="mcp-split">
+      <aside className="mcp-roster">
+        <div className="ext-bar">
+          <span className="ext-count">{servers.length}</span>
+          <span className="ext-sp" />
+          <button
+            type="button"
+            className={`ext-btn${adding ? " pri" : ""}`}
+            onClick={() => (adding ? setAdding(false) : openAdd())}
+          >
+            {adding ? <XIcon size={13.5} /> : <PlusIcon size={13.5} />}
+            {t(adding ? "Close" : "Add")}
           </button>
-          <button className="btn ghost sm" onClick={load} disabled={loading}>
-            {loading ? <><span className="spinner" style={{ borderTopColor: "var(--text-1)" }} /> Loading…</> : translate("↻ Refresh")}
+          <button
+            type="button"
+            className="ext-btn ico"
+            onClick={load}
+            disabled={loading}
+            title={t("Refresh")}
+            aria-label={t("Refresh")}
+          >
+            <RefreshCwIcon size={13.5} className={loading ? "ext-spin" : ""} />
           </button>
         </div>
-      </div>
 
-      <div className="panel-scroll">
-        {results !== null && (
-          <div className="card" style={{ marginBottom: 14 }}>
-            <div className="card-title">{translate("Add an MCP server")}</div>
-            <div className="card-desc">
-              {translate("Search the official registry. The launch command comes from the registry — no need to know the package name.")}
+        <div className="mcp-list">
+          {loading && servers.length === 0 && <SkeletonRows n={5} />}
+          {!loading && servers.length === 0 && (
+            <div className="ext-empty">
+              <PlugIcon size={20} strokeWidth={1.6} />
+              <span>{t("No MCP servers.")}</span>
             </div>
-            <div style={{ display: "flex", gap: 8 }}>
-              <input
-                className="input"
-                value={query}
-                autoFocus
-                placeholder={translate("What should it be able to do? e.g. postgres, slack, filesystem")}
-                onChange={(e) => setQuery(e.target.value)}
-                onCompositionStart={ime.handlers.onCompositionStart}
-                onCompositionEnd={ime.handlers.onCompositionEnd}
-                onKeyDown={(e) => e.key === "Enter" && !ime.composing(e) && search()}
-              />
-              <button className="btn sm" onClick={search} disabled={searching}>
-                {translate(searching ? "Searching…" : "Search")}
+          )}
+          {servers.map((s) => {
+            const active = !adding && current?.name === s.name;
+            return (
+              <button
+                key={s.name}
+                type="button"
+                className={`mcp-item${active ? " on" : ""}`}
+                onClick={() => {
+                  setAdding(false);
+                  setSelected(s.name);
+                  setToolFilter("");
+                  setConfirmRemove("");
+                }}
+              >
+                <span className={`mcp-dot${s.running ? "" : " off"}`} />
+                <span className="mcp-name" title={s.name}>{s.name}</span>
+                <span className="mcp-badge">{s.tool_count}</span>
+              </button>
+            );
+          })}
+        </div>
+      </aside>
+
+      <section className="mcp-detail">
+        {err && <div className="ext-err">{err}</div>}
+        {adding ? (
+          <div className="ext-add-pane">
+            <div className="ext-add-head">
+              <label className="ext-search">
+                <SearchIcon size={14} />
+                <input
+                  value={query}
+                  autoFocus
+                  placeholder={t("Search")}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onCompositionStart={ime.handlers.onCompositionStart}
+                  onCompositionEnd={ime.handlers.onCompositionEnd}
+                  onKeyDown={(e) => e.key === "Enter" && !ime.composing(e) && void search(query)}
+                />
+                {query && (
+                  <button type="button" onClick={() => setQuery("")} aria-label={t("Clear")}>
+                    <XIcon size={13} />
+                  </button>
+                )}
+              </label>
+              <button type="button" className="ext-btn pri" onClick={() => void search(query)} disabled={searching}>
+                {t(searching ? "Searching…" : "Search")}
               </button>
             </div>
-            {note && <div className="hint err" style={{ marginTop: 8 }}>{note}</div>}
-            <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
+            {note && <div className="ext-err">{note}</div>}
+            <div className="ext-add-body">
               {results.length === 0 && !searching && (
-                <div className="trace-empty">{translate("No servers matched.")}</div>
+                <div className="ext-empty">{t("No servers matched.")}</div>
               )}
-              {results.map((c) => {
-                const name = shortName(c.name);
-                const installed = servers.some((s) => s.name === name);
-                return (
-                  <div key={c.name} className="record-card">
-                    <div className="rc-title" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                      <span>{c.title || name}</span>
-                      <span style={{ color: "var(--text-3)", fontWeight: 400, fontSize: 12 }}>{c.name}</span>
-                      <span style={{ marginLeft: "auto" }}>
+              <div className="ext-cand-grid">
+                {results.map((c) => {
+                  const name = shortName(c.name);
+                  const installed = servers.some((s) => s.name === name);
+                  return (
+                    <div key={c.name} className="ext-cand">
+                      <div className="ext-cand-top">
+                        <span className="ext-cand-title" title={c.name}>{c.title || name}</span>
+                        <span className="ext-sp" />
                         <button
-                          className="btn ghost sm"
+                          type="button"
+                          className="ext-btn"
                           disabled={!c.command || installed || busy === c.name}
-                          title={c.command ? "" : "This server is hosted remotely; add it by URL instead."}
                           onClick={async () => {
                             setBusy(c.name);
                             const res = await InstallMCPServer(name, c.command || "", c.args || [], {});
                             setBusy("");
                             if (res === "ok") toast.success(`Installed ${name}.`);
                             else toast.error(res);
-                            load();
+                            void load();
                           }}
                         >
-                          {translate(installed ? "Installed" : busy === c.name ? "Installing…" : "Install")}
+                          {t(installed ? "Installed" : busy === c.name ? "Installing…" : "Install")}
                         </button>
-                      </span>
-                    </div>
-                    {c.description && (
-                      <div className="rc-row"><span className="rc-val">{c.description}</span></div>
-                    )}
-                    {c.command && (
-                      <div className="rc-row" style={{ marginTop: 4 }}>
-                        <span className="rc-val" style={{ fontFamily: "var(--font-mono)", color: "var(--text-2)", fontSize: 12 }}>
+                      </div>
+                      {c.description && <div className="ext-cand-desc">{c.description}</div>}
+                      {c.command && (
+                        <div className="ext-cand-cmd" title={`${c.command} ${(c.args || []).join(" ")}`}>
                           {c.command} {(c.args || []).join(" ")}
-                        </span>
-                      </div>
-                    )}
-                    {!!c.required_env?.length && (
-                      <div className="hint" style={{ marginTop: 4 }}>
-                        Needs {c.required_env.join(", ")} — set it in mcpServers.json after installing.
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
-        {err && <div className="report-error">⚠ {err}</div>}
-        {!err && loading && servers.length === 0 && (
-          <SkeletonRows n={4} />
-        )}
-        {!err && !loading && servers.length === 0 && (
-          <div className="inline-empty">
-            <PlugIcon className="ie-icon" size={22} strokeWidth={1.6} />
-            <div>{t("No MCP servers.")}</div>
-            <div className="ie-hint">
-              Add them in ~/.superleo/mcpServers.json (standard {"{"}"mcpServers": {"{...}"}{"}"} format) and restart.
-            </div>
-          </div>
-        )}
-        {!err && servers.length > 0 && (
-          <div className="record-list">
-            {servers.map((s) => {
-              const tools = Array.isArray(s.tools) ? s.tools : [];
-              const hasTools = tools.length > 0;
-              const isOpen = !!expanded[s.name];
-              return (
-                <div className="record-card" key={s.name}>
-                  <div
-                    className="rc-title"
-                    style={{ display: "flex", alignItems: "center", gap: 8, cursor: hasTools ? "pointer" : "default", marginBottom: s.description || s.command ? 6 : 0 }}
-                    onClick={hasTools ? () => toggle(s.name) : undefined}
-                  >
-                    <span className={`status-dot ${s.running ? "ok" : "bad"}`} />
-                    <span>{s.name}</span>
-                    <span style={{ color: "var(--text-3)", fontWeight: 400, fontSize: 12 }}>
-                      {s.tool_count} {s.tool_count === 1 ? "tool" : "tools"}
-                    </span>
-                    <span style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: 8 }}>
-                      {hasTools && (
-                        <span style={{ color: "var(--text-3)", fontWeight: 400, fontSize: 12 }}>
-                          {isOpen ? "▾" : "▸"}
-                        </span>
-                      )}
-                      <button
-                        className="btn ghost sm"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          if (confirmRemove !== s.name) {
-                            setConfirmRemove(s.name);
-                            return;
-                          }
-                          setConfirmRemove("");
-                          RemoveMCPServer(s.name).then((res) => {
-                            if (res === "ok") toast.success(`Removed ${s.name}.`);
-                            else toast.error(res);
-                            load();
-                          });
-                        }}
-                      >
-                        {confirmRemove === s.name ? "Confirm" : "Remove"}
-                      </button>
-                    </span>
-                  </div>
-                  {s.description && (
-                    <div className="rc-row">
-                      <span className="rc-val">{s.description}</span>
-                    </div>
-                  )}
-                  {s.command && (
-                    <div className="rc-row" style={{ marginTop: 4 }}>
-                      <span className="rc-val" style={{ fontFamily: "var(--font-mono)", color: "var(--text-2)", fontSize: 12 }}>
-                        {s.command}
-                      </span>
-                    </div>
-                  )}
-                  {hasTools && isOpen && (
-                    <div className="rc-json" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-                      {tools.map((t) => (
-                        <div key={t.name}>
-                          <span style={{ color: "var(--text-1)", fontWeight: 600 }}>{t.name}</span>
-                          {t.description && (
-                            <span style={{ color: "var(--text-2)" }}> — {t.description}</span>
-                          )}
                         </div>
-                      ))}
+                      )}
                     </div>
-                  )}
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        ) : current ? (
+          <>
+            <header className="mcp-dhead">
+              <div className="mcp-dhead-main">
+                <div className="mcp-dhead-top">
+                  <span className={`mcp-dot${current.running ? "" : " off"}`} />
+                  <h2>{current.name}</h2>
+                  <span className={`mcp-state${current.running ? "" : " off"}`}>
+                    {t(current.running ? "Online" : "Offline")}
+                  </span>
                 </div>
-              );
-            })}
+                {current.command && (
+                  <div className="mcp-cmd" title={current.command}>{current.command}</div>
+                )}
+              </div>
+              <button
+                type="button"
+                className={`ext-btn danger${confirmRemove === current.name ? " arm" : ""}`}
+                onClick={() => {
+                  if (confirmRemove !== current.name) {
+                    setConfirmRemove(current.name);
+                    return;
+                  }
+                  setConfirmRemove("");
+                  RemoveMCPServer(current.name).then((res) => {
+                    if (res === "ok") toast.success(`Removed ${current.name}.`);
+                    else toast.error(res);
+                    void load();
+                  });
+                }}
+              >
+                <Trash2Icon size={13} />
+                {t(confirmRemove === current.name ? "Confirm" : "Remove")}
+              </button>
+            </header>
+
+            <div className="mcp-tools-bar">
+              <span className="ext-count">
+                {tools.length}/{current.tool_count}
+              </span>
+              <span className="ext-sp" />
+              {current.tool_count > 4 && (
+                <label className="ext-search">
+                  <SearchIcon size={13.5} />
+                  <input
+                    value={toolFilter}
+                    onChange={(e) => setToolFilter(e.target.value)}
+                    placeholder={t("Search")}
+                    aria-label={t("Search")}
+                  />
+                  {toolFilter && (
+                    <button type="button" onClick={() => setToolFilter("")} aria-label={t("Clear")}>
+                      <XIcon size={12.5} />
+                    </button>
+                  )}
+                </label>
+              )}
+            </div>
+
+            <div className="mcp-tools-scroll">
+              {tools.length === 0 ? (
+                <div className="ext-empty">{t("No results")}</div>
+              ) : (
+                <div className="mcp-tools-grid">
+                  {tools.map((item) => {
+                    const key = `${current.name}:${item.name}`;
+                    const open = !!openTool[key];
+                    return (
+                      <button
+                        key={item.name}
+                        type="button"
+                        className={`mcp-tool${open ? " open" : ""}`}
+                        onClick={() => setOpenTool((prev) => ({ ...prev, [key]: !prev[key] }))}
+                      >
+                        <span className="mcp-tool-name">{item.name}</span>
+                        {item.description && <span className="mcp-tool-desc">{item.description}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        ) : (
+          <div className="ext-empty">
+            <PlugIcon size={22} strokeWidth={1.6} />
+            <span>{t("No MCP servers.")}</span>
           </div>
         )}
-      </div>
+      </section>
     </div>
   );
 }

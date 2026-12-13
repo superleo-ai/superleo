@@ -1,7 +1,7 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArrowUpIcon, HexagonIcon,
+  ArrowUpIcon, HexagonIcon, SearchIcon,
   PlusIcon, SquareIcon, SquarePenIcon, TerminalIcon, TriangleAlertIcon, XIcon,
   LayoutDashboardIcon, ActivityIcon, GaugeIcon, ScrollTextIcon, PaperclipIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, HistoryIcon, MessagesSquareIcon,
 } from "lucide-react";
@@ -169,6 +169,7 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
   // run, a terminal session, a worker or an agent. "" is the queen's chat.
   const [conv, setConv] = useState("");
   const [convStamp, setConvStamp] = useState(0);
+  const [sideSearch, setSideSearch] = useState(false);
   const convChanged = useCallback(() => setConvStamp((n) => n + 1), []);
   const [params, setParams] = useSearchParams();
   const attention = attentionItems;
@@ -364,32 +365,39 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
       <aside id="desk-sidebar" className="cv-glass dk-side">
         <div className="dk-ws">
           <b>SuperLeo</b>
-          <button className="dk-icon" title={t("Hide sidebar")} aria-label={t("Hide sidebar")} aria-controls="desk-sidebar" aria-expanded="true" onClick={() => foldSide(true)} style={{ marginLeft: "auto" }}><PanelLeftCloseIcon size={17} /></button>
-          <button className="dk-icon" title={t("New chat")} aria-label={t("New chat")} onClick={() => { setEarlier(false); setConv(""); chat.newSession(); setOnQueen(false); }}><SquarePenIcon size={17} /></button>
+          <div className="dk-ws-acts">
+            <button className={`dk-icon${sideSearch ? " on" : ""}`} title={t("Search")} aria-label={t("Search")} aria-pressed={sideSearch} onClick={() => setSideSearch((v) => !v)}><SearchIcon size={16} /></button>
+            <button className="dk-icon" title={t("New chat")} aria-label={t("New chat")} onClick={() => { setEarlier(false); setConv(""); chat.newSession(); setOnQueen(false); }}><SquarePenIcon size={16} /></button>
+            <button className="dk-icon" title={t("Hide sidebar")} aria-label={t("Hide sidebar")} aria-controls="desk-sidebar" aria-expanded="true" onClick={() => foldSide(true)}><PanelLeftCloseIcon size={16} /></button>
+          </div>
         </div>
-        <button className={onQueen && !conv && !earlier ? "dk-row on" : "dk-row"} onClick={() => pickSession(queenId)}><span className="dk-qhex">Q</span>{queenTitle(queen)}</button>
+        <button className={onQueen && !conv && !earlier ? "dk-row dk-queen-row on" : "dk-row dk-queen-row"} onClick={() => pickSession(queenId)}><span className="dk-qhex">Q</span><span>{queenTitle(queen)}</span></button>
         {(needs > 0 || attentionError) && (
           <button className="dk-row need" onClick={() => navigate(PATHS.tasks)} title={attention.filter((i) => i.level === "needs").slice(0, 3).map(attentionTitle).join("\n")}>
-            <TriangleAlertIcon size={16} />
+            <TriangleAlertIcon size={15} />
             <span className="dk-row-t">{attentionError ? t("Could not check pending items") : t("{count} items waiting for you", { count: needs })}</span>
             {needs > 0 && <span className="dk-n">{needs}</span>}
           </button>
         )}
 
-        {(pins.length > 0 || pinnedConvs.length > 0) && <div className="dk-sec">{t("Pinned")}</div>}
-        {pinnedConvs.map((p) => (
-          <button key={p.id} className={(p.kind === "queen" ? !conv && !onQueen && p.session === chat.sessionId : p.id === conv) ? "dk-rec on" : "dk-rec"} data-testid="pinned-conversation"
-            onClick={() => { if (p.kind === "queen") pickSession(p.session); else { setEarlier(false); setConv(p.id); } }}>
-            <MessagesSquareIcon size={14} /><span>{p.title || t("Untitled")}</span>
-          </button>
-        ))}
-        {pins.slice(0, 6).map((d) => (
-          <button key={d.id} className={current === "dash:" + d.id ? "dk-rec on" : "dk-rec"} onClick={() => open("dash:" + d.id)}>
-            <LayoutDashboardIcon size={14} /><span>{d.name}</span>
-          </button>
-        ))}
+        {(pins.length > 0 || pinnedConvs.length > 0) && (
+          <div className="dk-pinned">
+            <div className="dk-sec">{t("Pinned")}</div>
+            {pinnedConvs.map((p) => (
+              <button key={p.id} className={(p.kind === "queen" ? !conv && !onQueen && p.session === chat.sessionId : p.id === conv) ? "dk-rec on" : "dk-rec"} data-testid="pinned-conversation"
+                onClick={() => { if (p.kind === "queen") pickSession(p.session); else { setEarlier(false); setConv(p.id); } }}>
+                <MessagesSquareIcon size={13.5} /><span>{p.title || t("Untitled")}</span>
+              </button>
+            ))}
+            {pins.slice(0, 6).map((d) => (
+              <button key={d.id} className={current === "dash:" + d.id ? "dk-rec on" : "dk-rec"} onClick={() => open("dash:" + d.id)}>
+                <LayoutDashboardIcon size={13.5} /><span>{d.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
 
-        <ConversationList compact hideMain refresh={convStamp}
+        <ConversationList compact hideMain searchOpen={sideSearch} onCloseSearch={() => setSideSearch(false)} refresh={convStamp}
           openId={conv || `queen:${chat.sessionId}`}
           onOpen={(c) => { if (c.kind === "queen") pickSession(c.session); else { setEarlier(false); setConv(c.id); } }}
           onDeleted={(c) => { if (c.id === conv) setConv(""); else if (c.kind === "queen" && c.session === chat.sessionId) pickSession(queenId); }} />

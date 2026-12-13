@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { BotIcon, CpuIcon, HexagonIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, SearchIcon, TerminalIcon, Trash2Icon, XIcon, type LucideIcon } from "lucide-react";
+import { BotIcon, ChevronDownIcon, ChevronRightIcon, CpuIcon, HexagonIcon, MoreHorizontalIcon, PencilIcon, PinIcon, PinOffIcon, SearchIcon, TerminalIcon, Trash2Icon, XIcon, type LucideIcon } from "lucide-react";
 import { Conversations, DeleteChatSession, RenameChatSession } from "../../wailsjs/go/app/App";
 import { app } from "../../wailsjs/go/models";
 import { EventsOn } from "../../wailsjs/runtime";
@@ -178,13 +178,16 @@ function RowMenu({ c, x, y, main, pinned, minLeft = 8, onClose, onRename, onDele
  * scrolling row of chips and two-line rows. The page that holds it decides
  * what opening one does.
  */
-export function ConversationList({ openId, onOpen, onDeleted, compact, hideMain, refresh, className }: {
+export function ConversationList({ openId, onOpen, onDeleted, compact, hideMain, searchOpen, onCloseSearch, refresh, className }: {
   openId: string;
   onOpen: (c: Conv) => void;
   onDeleted?: (c: Conv) => void;
   compact?: boolean;
   /** Leave out the person's main conversation, which the page shows elsewhere. */
   hideMain?: boolean;
+  /** In compact mode, only show the search box when opened from the sidebar header. */
+  searchOpen?: boolean;
+  onCloseSearch?: () => void;
   /** Changes when the open conversation said something: read the list again. */
   refresh?: number;
   className?: string;
@@ -200,6 +203,18 @@ export function ConversationList({ openId, onOpen, onDeleted, compact, hideMain,
   const pinned = usePinnedConvs();
   const [menu, setMenu] = useState<{ c: Conv; x: number; y: number } | null>(null);
   const [renaming, setRenaming] = useState("");
+  const [collapsed, setCollapsed] = useState<Partial<Record<TimeGroup, boolean>>>({ Older: true });
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (compact && searchOpen) {
+      requestAnimationFrame(() => searchInputRef.current?.focus());
+    }
+    if (compact && !searchOpen && query) {
+      setQuery("");
+      setNeedle("");
+    }
+  }, [compact, searchOpen]);
 
   useEffect(() => {
     const h = window.setTimeout(() => setNeedle(query.trim()), 250);
@@ -257,43 +272,79 @@ export function ConversationList({ openId, onOpen, onDeleted, compact, hideMain,
       }} />
   );
 
+  const showHead = !compact || searchOpen || query.length > 0;
+
   return (
     <div className={`cv2-listbox${compact ? " cv2-compact" : ""}${className ? ` ${className}` : ""}`}>
-      <header className="cv2-head">
-        {!compact && <h1>{t("Conversations")}</h1>}
-        <label className="cv2-search">
-          <SearchIcon size={14} />
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t("Search")} aria-label={t("Search")} data-testid="conv-search" />
-          {query && <button type="button" title={t("Clear")} aria-label={t("Clear")} onClick={() => setQuery("")}><XIcon size={13} /></button>}
-        </label>
-        {!compact && (
-          <div className="cv2-who" role="tablist" aria-label={t("Who")}>
-            <button role="tab" aria-selected={!withKey} className={!withKey ? "on" : ""} onClick={() => setWithKey("")} data-testid="who-all">
-              {t("Everyone")} <i>{total}</i>
-            </button>
-            {parties.map((p) => {
-              const Icon = KIND[p.kind]?.Icon ?? BotIcon;
-              return (
-                <button key={p.with} role="tab" aria-selected={withKey === p.with} className={withKey === p.with ? "on" : ""}
-                  onClick={() => setWithKey(withKey === p.with ? "" : p.with)} title={bare(p.machine)} data-testid="who-chip">
-                  <Icon size={13} /> {who.name(p)} <i>{p.count}</i>
-                </button>
-              );
-            })}
-          </div>
-        )}
-      </header>
+      {showHead && (
+        <header className="cv2-head">
+          {!compact && <h1>{t("Conversations")}</h1>}
+          <label className="cv2-search">
+            <SearchIcon size={13.5} />
+            <input
+              ref={searchInputRef}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Escape") {
+                  if (query) setQuery("");
+                  else onCloseSearch?.();
+                }
+              }}
+              placeholder={t("Search")}
+              aria-label={t("Search")}
+              data-testid="conv-search"
+            />
+            {(query || (compact && searchOpen)) && (
+              <button type="button" title={t("Clear")} aria-label={t("Clear")} onClick={() => { if (query) setQuery(""); else onCloseSearch?.(); }}>
+                <XIcon size={13} />
+              </button>
+            )}
+          </label>
+          {!compact && (
+            <div className="cv2-who" role="tablist" aria-label={t("Who")}>
+              <button role="tab" aria-selected={!withKey} className={!withKey ? "on" : ""} onClick={() => setWithKey("")} data-testid="who-all">
+                {t("Everyone")} <i>{total}</i>
+              </button>
+              {parties.map((p) => {
+                const Icon = KIND[p.kind]?.Icon ?? BotIcon;
+                return (
+                  <button key={p.with} role="tab" aria-selected={withKey === p.with} className={withKey === p.with ? "on" : ""}
+                    onClick={() => setWithKey(withKey === p.with ? "" : p.with)} title={bare(p.machine)} data-testid="who-chip">
+                    <Icon size={13} /> {who.name(p)} <i>{p.count}</i>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </header>
+      )}
       <div className="cv2-rows">
         {failed && <div className="cv2-empty" role="alert">{failed}</div>}
         {!failed && !data && <SkeletonRows n={7} />}
         {!failed && data && items.length === 0 && <div className="cv2-empty">{t("No conversations")}</div>}
         {groups
-          ? groups.map((g) => (
-            <div key={g.label} className="cv2-group">
-              <div className="cv2-ghead">{t(g.label)}</div>
-              {g.items.map(renderRow)}
-            </div>
-          ))
+          ? groups.map((g) => {
+            const hasRecent = groups.some((x) => x.label !== "Older");
+            const isCollapsed = !needle && g.label === "Older" && hasRecent ? (collapsed[g.label] ?? true) : !!collapsed[g.label];
+            const openInside = g.items.some((c) => c.id === openId);
+            const hide = isCollapsed && !openInside;
+            return (
+              <div key={g.label} className="cv2-group">
+                <button
+                  type="button"
+                  className="cv2-ghead"
+                  aria-expanded={!hide}
+                  onClick={() => setCollapsed((prev) => ({ ...prev, [g.label]: !hide }))}
+                >
+                  {hide ? <ChevronRightIcon size={12} /> : <ChevronDownIcon size={12} />}
+                  <span>{t(g.label)}</span>
+                  <em>{g.items.length}</em>
+                </button>
+                {!hide && g.items.map(renderRow)}
+              </div>
+            );
+          })
           : items.map(renderRow)}
       </div>
       {menu && <RowMenu c={menu.c} x={menu.x} y={menu.y} main={isMain(menu.c)} minLeft={compact ? 88 : 8}

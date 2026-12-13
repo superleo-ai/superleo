@@ -429,9 +429,18 @@ html[data-desk] body { background: transparent; }
 /* The sidebar, one list: a heading is small grey words; a row is an icon
    column, its text, and a figure on the right. Conversation titles get two
    lines rather than an ellipsis. */
-.dk-ws { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 10px 8px; }
-.dk-ws .dk-icon { color: var(--ink-2); }
-.dk-sec { padding: 14px 10px 4px; font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.dk-ws { display: flex; align-items: center; justify-content: space-between; padding: 2px 2px 10px 10px; }
+.dk-ws b { font-size: 15.5px; font-weight: 650; letter-spacing: -.015em; color: var(--ink); }
+.dk-ws-acts { display: flex; align-items: center; gap: 2px; }
+.dk-ws .dk-icon { width: 28px; height: 28px; border-radius: 8px; color: var(--ink-2); }
+.dk-ws .dk-icon.on { background: rgba(22, 32, 43, .08); color: var(--ink); }
+.dk-dark .dk-ws .dk-icon.on { background: rgba(255, 255, 255, .1); }
+.dk-queen-row { height: 34px; padding: 0 10px; gap: 9px; font-size: 13px; border-radius: 9px; margin-bottom: 4px; }
+.dk-queen-row .dk-qhex { width: 18px; height: 20px; font-size: 9.5px; }
+.dk-pinned { margin: 6px 0 4px; padding-top: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 1px; }
+.dk-pinned .dk-sec { padding: 0 10px 4px; font-size: 11px; font-weight: 550; color: var(--ink-3); letter-spacing: .01em; }
+.dk-pinned .dk-rec { height: 30px; padding: 0 10px; gap: 8px; border-radius: 8px; font-size: 13px; }
+.dk-sec { padding: 12px 10px 4px; font-size: 11px; font-weight: 550; color: var(--ink-3); }
 .dk-rec > svg { flex: none; color: var(--ink-3); }
 .dk-rec em { flex: none; }
 .dk-row .dk-row-t { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -685,8 +694,10 @@ html[data-desk] body { background: transparent; }
 /* In Menu mode the list and the conversation are one card, the way the
    Conversations page is: a hairline between them, round corners only on
    the outside, and neither casts its shadow across the seam. */
-.dk-shell.dk-flat.on-home > .dk > .dk-side { margin: 0 0 14px 0; border-radius: 20px 0 0 20px; box-shadow: inset -1px 0 0 var(--border), 0 18px 50px rgba(22, 32, 43, 0.10); clip-path: inset(-60px 0 -60px -60px); }
-.dk-shell.dk-flat.on-home > .dk > .dk-chat { margin: 0 10px 14px 0; border-radius: 0 20px 20px 0; box-shadow: 0 18px 50px rgba(22, 32, 43, 0.10); clip-path: inset(-60px -60px -60px 0); }
+.dk-shell.dk-flat.on-home > .dk > .dk-side { margin: 0 0 14px 0; padding: 12px 10px 10px; background: #f7f8fa; border-radius: 20px 0 0 20px; box-shadow: inset -1px 0 0 var(--border), 0 18px 50px rgba(22, 32, 43, 0.08); clip-path: inset(-60px 0 -60px -60px); }
+.dk-shell.dk-dark.dk-flat.on-home > .dk > .dk-side { background: rgba(20, 25, 32, 0.94); }
+.dk-shell.dk-flat.on-home > .dk > .dk-chat { margin: 0 10px 14px 0; background: #fff; border-radius: 0 20px 20px 0; box-shadow: 0 18px 50px rgba(22, 32, 43, 0.08); clip-path: inset(-60px -60px -60px 0); }
+.dk-shell.dk-dark.dk-flat.on-home > .dk > .dk-chat { background: rgba(25, 31, 39, 0.96); }
 .dk-shell.dk-flat.on-home > .dk.side-folded > .dk-chat { border-radius: 20px; clip-path: none; }
 .dk-shell > .fab-stack { position: fixed; z-index: 9; }
 /* Menu mode in a narrow window: the live pane floats over the conversation,
