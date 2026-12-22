@@ -189,10 +189,15 @@ func (c *Client) NewSession(ctx context.Context, p NewSessionParams) (SessionRes
 	return out, err
 }
 
-// LoadSession resumes an existing ACP session by ID.
+// LoadSession resumes an existing ACP session by ID. Per the ACP spec,
+// session/load need not echo sessionId in its result, so p.SessionID is
+// preserved when the server omits it.
 func (c *Client) LoadSession(ctx context.Context, p LoadSessionParams) (SessionResult, error) {
 	var out SessionResult
 	err := c.call(ctx, "session/load", sessionParams(p.Cwd, p.SessionID, p.MCPServers, p.AppendSystemPrompt, p.Meta), &out)
+	if err == nil && out.SessionID == "" {
+		out.SessionID = p.SessionID
+	}
 	return out, err
 }
 
@@ -256,6 +261,15 @@ func (c *Client) SetModel(ctx context.Context, sessionID, modelID string) error 
 	return c.call(ctx, "session/set_model", map[string]any{
 		"sessionId": sessionID,
 		"modelId":   modelID,
+	}, nil)
+}
+
+// SetConfigOption sets a session config option (such as reasoning_effort).
+func (c *Client) SetConfigOption(ctx context.Context, sessionID, configID, value string) error {
+	return c.call(ctx, "session/set_config_option", map[string]any{
+		"sessionId": sessionID,
+		"configId":  configID,
+		"value":     value,
 	}, nil)
 }
 

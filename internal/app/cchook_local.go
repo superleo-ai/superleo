@@ -339,7 +339,7 @@ func ccLiveAgentTTYs() map[string]bool {
 		if tty == "??" || tty == "-" {
 			continue
 		}
-		if comm == "agy" {
+		if comm == "agy" || comm == "grok" {
 			live["/dev/"+tty] = true
 		}
 	}

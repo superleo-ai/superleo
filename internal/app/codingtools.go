@@ -30,6 +30,7 @@ import (
 
 	"github.com/liliang-cn/agentexec"
 	agentexecpty "github.com/liliang-cn/agentexec/pty"
+	"github.com/liliang-cn/superleo/internal/acp"
 	"github.com/liliang-cn/superleo/internal/backend"
 )
 
@@ -544,11 +545,14 @@ func (a *App) tryCodingTool(ctx context.Context, edit CodingToolEdit) CodingTool
 		return res
 	}
 	ext := a.GetSettings().ExternalAgents
-	provider, err := codingToolProviderFor(edit, ext)
+	dir, err := a.cliCwd("", nil)
 	if err != nil {
 		return fail(err.Error())
 	}
-	dir, err := a.cliCwd("", nil)
+	if edit.Kind != "custom" && isACPAgent(strings.TrimSpace(edit.ID)) {
+		return a.tryACPCodingTool(ctx, strings.TrimSpace(edit.ID), edit, ext, dir, started)
+	}
+	provider, err := codingToolProviderFor(edit, ext)
 	if err != nil {
 		return fail(err.Error())
 	}
@@ -582,6 +586,112 @@ func (a *App) tryCodingTool(ctx context.Context, edit CodingToolEdit) CodingTool
 			reason = fmt.Sprintf("exit %d", out.ExitCode)
 		}
 		return fail(reason)
+	case text == "":
+		return fail("it exited without saying anything")
+	}
+	if r := []rune(text); len(r) > 200 {
+		text = string(r[:200]) + " …"
+	}
+	res.OK, res.Text = true, text
+	return res
+}
+
+// tryACPCodingTool runs codingTryPrompt over ACP for native ACP CLIs (grok, agy).
+func (a *App) tryACPCodingTool(ctx context.Context, id string, edit CodingToolEdit, ext backend.ExternalAgents, dir string, started time.Time) CodingToolTry {
+	res := CodingToolTry{At: started}
+	fail := func(reason string) CodingToolTry {
+		res.Reason, res.MS = reason, time.Since(started).Milliseconds()
+		return res
+	}
+	bin, ok := backend.FindProgram(firstNonEmpty(edit.Path, ext.Binaries[id], id))
+	if !ok {
+		return fail(fmt.Sprintf("%s is not installed here", id))
+	}
+	model := strings.TrimSpace(edit.Model)
+	envMap := backend.ProxyEnv()
+	if envMap["HTTPS_PROXY"] != "" {
+		envMap["NODE_USE_ENV_PROXY"] = "1"
+	}
+	envList := make([]string, 0, len(envMap))
+	for k, v := range envMap {
+		envList = append(envList, k+"="+v)
+	}
+	sort.Strings(envList)
+
+	var (
+		mu         sync.Mutex
+		textBuf    strings.Builder
+		stderrLast string
+	)
+	client, err := acp.Start(ctx, acp.Config{
+		Binary: bin,
+		Args:   a.acpStartArgs(id, model, false, false, false),
+		Dir:    dir,
+		Env:    envList,
+		OnUpdate: func(u acp.Update) {
+			if u.SessionUpdate == "agent_message_chunk" {
+				if t := u.ChunkText(); t != "" {
+					mu.Lock()
+					textBuf.WriteString(t)
+					mu.Unlock()
+				}
+			}
+		},
+		OnPermission: func(context.Context, acp.PermissionRequest) acp.PermissionDecision {
+			return acp.PermissionDecision{Allow: true}
+		},
+		OnStderr: func(line string) {
+			mu.Lock()
+			stderrLast = line
+			mu.Unlock()
+		},
+	})
+	if err != nil {
+		return fail(err.Error())
+	}
+	defer client.Close()
+
+	initRes, err := client.Initialize(ctx)
+	if err != nil {
+		return fail(err.Error())
+	}
+	if id == "grok" {
+		method, err := grokAuthMethod(initRes.AuthMethods)
+		if err != nil {
+			return fail(err.Error())
+		}
+		if method != "" {
+			if err := client.Authenticate(ctx, method); err != nil {
+				return fail(fmt.Sprintf("could not sign grok in: %v", err))
+			}
+		}
+	}
+	var meta map[string]any
+	if id == "grok" {
+		meta = grokSessionMeta("", false, false)
+	}
+	sess, err := client.NewSession(ctx, acp.NewSessionParams{Cwd: dir, Meta: meta})
+	if err != nil {
+		return fail(err.Error())
+	}
+	if id == "grok" {
+		_ = client.SetConfigOption(ctx, sess.SessionID, "reasoning_effort", "low")
+	} else if model != "" {
+		if err := client.SetModel(ctx, sess.SessionID, model); err != nil {
+			return fail(err.Error())
+		}
+	}
+	_, err = client.Prompt(ctx, sess.SessionID, codingTryPrompt)
+	res.MS = time.Since(started).Milliseconds()
+	mu.Lock()
+	text := strings.TrimSpace(textBuf.String())
+	tail := stderrLast
+	mu.Unlock()
+	switch {
+	case ctx.Err() != nil:
+		return fail(fmt.Sprintf("no answer in %s", codingTryTimeout))
+	case err != nil:
+		return fail(firstNonEmpty(err.Error(), tail))
 	case text == "":
 		return fail("it exited without saying anything")
 	}

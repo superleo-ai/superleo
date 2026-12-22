@@ -152,18 +152,63 @@ type PromptBlock struct {
 
 // Usage is the token accounting returned on session/prompt completion.
 type Usage struct {
-	InputTokens       int64 `json:"inputTokens"`
-	OutputTokens      int64 `json:"outputTokens"`
-	CachedReadTokens  int64 `json:"cachedReadTokens"`
-	CachedWriteTokens int64 `json:"cachedWriteTokens"`
-	ThoughtTokens     int64 `json:"thoughtTokens"`
-	TotalTokens       int64 `json:"totalTokens"`
+	InputTokens         int64 `json:"inputTokens"`
+	OutputTokens        int64 `json:"outputTokens"`
+	CachedReadTokens    int64 `json:"cachedReadTokens"`
+	CachedWriteTokens   int64 `json:"cachedWriteTokens"`
+	CacheCreationTokens int64 `json:"cacheCreationTokens"`
+	ThoughtTokens       int64 `json:"thoughtTokens"`
+	ReasoningTokens     int64 `json:"reasoningTokens"`
+	TotalTokens         int64 `json:"totalTokens"`
+}
+
+func (u Usage) nonZero() bool {
+	return u.InputTokens > 0 || u.OutputTokens > 0 || u.CachedReadTokens > 0 ||
+		u.CachedWriteTokens > 0 || u.CacheCreationTokens > 0 ||
+		u.ThoughtTokens > 0 || u.ReasoningTokens > 0 || u.TotalTokens > 0
+}
+
+func (u Usage) normalized() Usage {
+	if u.ThoughtTokens == 0 && u.ReasoningTokens > 0 {
+		u.ThoughtTokens = u.ReasoningTokens
+	}
+	if u.CachedWriteTokens == 0 && u.CacheCreationTokens > 0 {
+		u.CachedWriteTokens = u.CacheCreationTokens
+	}
+	return u
 }
 
 // PromptResult is the response to session/prompt.
 type PromptResult struct {
-	StopReason string `json:"stopReason"`
-	Usage      Usage  `json:"usage"`
+	StopReason string         `json:"stopReason"`
+	Usage      Usage          `json:"usage"`
+	Meta       map[string]any `json:"_meta,omitempty"`
+}
+
+// EffectiveUsage returns top-level Usage when present, otherwise extracts token
+// counts from _meta.usage or top-level _meta fields (as Grok ACP emits them).
+func (r PromptResult) EffectiveUsage() Usage {
+	if r.Usage.nonZero() {
+		return r.Usage.normalized()
+	}
+	if len(r.Meta) == 0 {
+		return Usage{}
+	}
+	if raw, ok := r.Meta["usage"]; ok && raw != nil {
+		if b, err := json.Marshal(raw); err == nil {
+			var u Usage
+			if json.Unmarshal(b, &u) == nil && u.nonZero() {
+				return u.normalized()
+			}
+		}
+	}
+	if b, err := json.Marshal(r.Meta); err == nil {
+		var u Usage
+		if json.Unmarshal(b, &u) == nil && u.nonZero() {
+			return u.normalized()
+		}
+	}
+	return Usage{}
 }
 
 // Update is the payload of a session/update notification or toolCall in a
@@ -182,6 +227,7 @@ type Update struct {
 	RawInput      map[string]any  `json:"rawInput,omitempty"`
 	RawOutput     map[string]any  `json:"rawOutput,omitempty"`
 	Content       json.RawMessage `json:"content,omitempty"`
+	Meta          map[string]any  `json:"_meta,omitempty"`
 }
 
 // ToolInput returns RawInput if present, otherwise Args.
@@ -190,6 +236,54 @@ func (u Update) ToolInput() map[string]any {
 		return u.RawInput
 	}
 	return u.Args
+}
+
+// ToolName returns the best human/canonical tool name across ACP servers.
+// Grok emits tool calls with empty Name and puts the invoked MCP tool in
+// rawInput.tool_name (e.g. "hive__superleo_ping") or _meta["x.ai/tool"].name.
+func (u Update) ToolName() string {
+	if s := strings.TrimSpace(u.Name); s != "" {
+		return s
+	}
+	if in := u.ToolInput(); len(in) > 0 {
+		if tn, ok := in["tool_name"].(string); ok && strings.TrimSpace(tn) != "" {
+			tn = strings.TrimSpace(tn)
+			if strings.Contains(tn, "__") && !strings.HasPrefix(tn, "mcp__") {
+				return "mcp__" + tn
+			}
+			return tn
+		}
+	}
+	if len(u.RawOutput) > 0 {
+		if srv, ok := u.RawOutput["server_name"].(string); ok && strings.TrimSpace(srv) != "" {
+			if tn, ok := u.RawOutput["tool_name"].(string); ok && strings.TrimSpace(tn) != "" {
+				return "mcp__" + strings.TrimSpace(srv) + "__" + strings.TrimSpace(tn)
+			}
+		}
+	}
+	if xm, ok := u.Meta["x.ai/tool"].(map[string]any); ok {
+		if n, ok := xm["name"].(string); ok && strings.TrimSpace(n) != "" {
+			return strings.TrimSpace(n)
+		}
+	}
+	if s := strings.TrimSpace(u.Title); s != "" {
+		return s
+	}
+	if s := strings.TrimSpace(u.Kind); s != "" && !strings.EqualFold(s, "other") {
+		return s
+	}
+	return "tool"
+}
+
+// ReadOnlyMeta reports whether server metadata explicitly marks the tool call
+// as read-only (for example Grok's _meta["x.ai/tool"].read_only).
+func (u Update) ReadOnlyMeta() (readOnly bool, ok bool) {
+	if xm, exists := u.Meta["x.ai/tool"].(map[string]any); exists {
+		if v, valid := xm["read_only"].(bool); valid {
+			return v, true
+		}
+	}
+	return false, false
 }
 
 // ChunkText extracts text from an agent_message_chunk or agent_thought_chunk.
@@ -233,11 +327,43 @@ func (u Update) OutputText() string {
 		}
 	}
 	if len(u.RawOutput) > 0 {
-		for _, k := range []string{"output", "error", "message", "text", "result"} {
+		for _, k := range []string{"output", "content", "error", "message", "text", "result"} {
 			if s, ok := u.RawOutput[k].(string); ok && strings.TrimSpace(s) != "" {
 				return s
 			}
 		}
+		if outVal, ok := u.RawOutput["output"]; ok && outVal != nil {
+			if s := extractNestedText(outVal); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func extractNestedText(v any) string {
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	case map[string]any:
+		for _, k := range []string{"Ok", "Err", "content", "text", "message", "output", "result"} {
+			if sub, ok := t[k]; ok && sub != nil {
+				if s := extractNestedText(sub); s != "" {
+					return s
+				}
+			}
+		}
+		if b, err := json.Marshal(t); err == nil && len(b) > 2 {
+			return string(b)
+		}
+	case []any:
+		var parts []string
+		for _, it := range t {
+			if s := extractNestedText(it); s != "" {
+				parts = append(parts, s)
+			}
+		}
+		return strings.Join(parts, "\n")
 	}
 	return ""
 }
@@ -256,6 +382,11 @@ func (u Update) ToolFailed() bool {
 		}
 		if isErr, ok := u.RawOutput["isError"].(bool); ok && isErr {
 			return true
+		}
+		if outMap, ok := u.RawOutput["output"].(map[string]any); ok {
+			if _, hasErr := outMap["Err"]; hasErr {
+				return true
+			}
 		}
 	}
 	return false

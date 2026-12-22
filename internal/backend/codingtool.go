@@ -72,18 +72,20 @@ var CodingToolPresets = []CodingToolPreset{
 	{ID: "pi", Label: "pi", Binary: "pi"},
 	{ID: "hermes", Label: "Hermes", Binary: "hermes"},
 	{ID: "agy", Label: "Antigravity", Binary: "agy"},
+	{ID: "grok", Label: "Grok", Binary: "grok"},
 }
 
 // BuiltinCodingTools are the CLIs always listed, installed or not.
 var BuiltinCodingTools = []string{"claude", "codex", "cursor-agent"}
 
-// drivenCodingCLIs are the names agentexec has a dialect for. A user-added
-// tool may not take one, or "@kimi" would mean two different things.
+// drivenCodingCLIs are the names agentexec or SuperLeo's ACP runner drives
+// itself. A user-added tool may not take one, or "@kimi" would mean two
+// different things.
 // gemini is missing on purpose: retired as a built-in, it is a command now.
 var drivenCodingCLIs = map[string]bool{
 	"claude": true, "codex": true, "cursor-agent": true, "qwen": true, "kimi": true,
 	"opencode": true, "copilot": true, "goose": true, "pi": true, "agy": true,
-	"hermes": true, "aider": true,
+	"grok": true, "hermes": true, "aider": true,
 }
 
 // IsDrivenCodingCLI reports whether a name is one agentexec drives itself.

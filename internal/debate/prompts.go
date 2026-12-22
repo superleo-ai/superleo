@@ -31,7 +31,7 @@ func CLIReadOnlyArgs(req *agentexec.Request, agent string) {
 
 // CLICanBeReadOnly reports whether read-only mode is enforced for agent.
 func CLICanBeReadOnly(agent string) bool {
-	return agent == "claude" || agent == "codex" || agent == "agy"
+	return agent == "claude" || agent == "codex" || agent == "agy" || agent == "grok"
 }
 
 // ReadOnlyNote is what a debate or review prompt says about not editing: an

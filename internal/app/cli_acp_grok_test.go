@@ -79,8 +79,13 @@ func TestHelperGrokACP(t *testing.T) {
 			})
 		case "authenticate":
 			write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{}})
-		case "session/new", "session/load":
+		case "session/new":
 			write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{"sessionId": "sess-grok-1"}})
+		case "session/load":
+			// Real Grok 2.x omits sessionId in session/load results per ACP spec.
+			write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{"modes": map[string]any{"currentModeId": "default"}}})
+		case "session/set_config_option", "session/set_mode":
+			write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{}})
 		case "session/prompt":
 			text := promptText(env.Params)
 			if strings.Contains(text, "ASK_HIVE") {
@@ -89,8 +94,8 @@ func TestHelperGrokACP(t *testing.T) {
 					"params": map[string]any{
 						"sessionId": "sess-grok-1",
 						"toolCall": map[string]any{
-							"toolCallId": "t1", "name": "call_mcp_tool",
-							"rawInput": map[string]any{"ServerName": "hive", "ToolName": "superleo_hive_members"},
+							"toolCallId": "t1", "title": "use_tool",
+							"rawInput": map[string]any{"tool_name": "hive__superleo_hive_members", "tool_input": map[string]any{}},
 						},
 						"options": []any{
 							map[string]any{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
@@ -107,7 +112,9 @@ func TestHelperGrokACP(t *testing.T) {
 				"jsonrpc": "2.0", "id": env.ID,
 				"result": map[string]any{
 					"stopReason": "end_turn",
-					"usage":      map[string]any{"inputTokens": 11, "outputTokens": 7},
+					"_meta": map[string]any{
+						"usage": map[string]any{"inputTokens": 11, "outputTokens": 7, "cachedReadTokens": 3, "reasoningTokens": 2},
+					},
 				},
 			})
 			os.Exit(0)
@@ -310,8 +317,18 @@ func TestGrokThinksForTheQueen(t *testing.T) {
 	if !slices.Contains(methods, "authenticate") || !slices.Contains(methods, "session/load") {
 		failGrok(t, h, dir, "the second turn did not resume")
 	}
-	if len(prompts) < 2 || prompts[1] != "再说一遍" || strings.Contains(prompts[1], "哪些成员") {
+	if !slices.Contains(methods, "session/set_config_option") {
+		failGrok(t, h, dir, "queen turn did not set reasoning_effort config option")
+	}
+	if len(prompts) < 2 || !strings.Contains(prompts[0], "<superleo_system_instructions>") || !strings.Contains(prompts[0], "In the hive you are q, the queen.") {
+		failGrok(t, h, dir, "opening turn did not include queen system instructions")
+	}
+	if prompts[1] != "再说一遍" || strings.Contains(prompts[1], "哪些成员") || strings.Contains(prompts[1], "<superleo_system_instructions>") {
 		failGrok(t, h, dir, "a resumed session was handed what it had already heard")
+	}
+	runs := h.a.CLIRuns()
+	if len(runs) == 0 || runs[0].In != 14 || runs[0].Out != 9 || runs[0].Cache != 3 {
+		failGrok(t, h, dir, fmt.Sprintf("usage from _meta.usage not recorded: %+v", runs[0]))
 	}
 	argv, err := os.ReadFile(filepath.Join(dir, "argv.log"))
 	if err != nil {
@@ -423,11 +440,23 @@ func TestGrokAllowsTheQueensHiveWithoutAsking(t *testing.T) {
 	if !acpQueenToolAllowed(kit, acp.Update{Name: "mcp__hive__superleo_hive_members"}) {
 		t.Fatal("a hive tool named the claude way was asked about")
 	}
+	if !acpQueenToolAllowed(kit, acp.Update{Title: "use_tool", RawInput: map[string]any{"tool_name": "hive__superleo_hive_members"}}) {
+		t.Fatal("a hive tool named the grok use_tool way was asked about")
+	}
 	if acpQueenToolAllowed(kit, acp.Update{Name: "bash", RawInput: map[string]any{"command": "ls"}}) {
 		t.Fatal("a shell was let through")
 	}
 	if acpQueenToolAllowed(kit, acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "other"}}) {
 		t.Fatal("another server was let through")
+	}
+}
+
+func TestTryCodingToolWorksForGrokACP(t *testing.T) {
+	h, _ := newGrokHarness(t, true)
+	bin := h.a.settings.ExternalAgents.Binaries["grok"]
+	got := h.a.TryCodingTool("", CodingToolEdit{Kind: "found", ID: "grok", Path: bin})
+	if !got.OK || !strings.Contains(got.Text, "hive 里有两个成员") {
+		t.Fatalf("TryCodingTool(grok) failed: %+v", got)
 	}
 }
 

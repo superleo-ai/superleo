@@ -67,6 +67,7 @@ var procNotSessions = map[string]map[string]bool{
 	"codex":    {"app-server": true, "mcp-server": true},
 	"opencode": {"serve": true, "web": true},
 	"claude":   {"mcp": true},
+	"grok":     {"agent": true, "leader": true, "agent-host": true, "mcp": true},
 }
 
 // knownProcCLI says whether the process look would see cli.

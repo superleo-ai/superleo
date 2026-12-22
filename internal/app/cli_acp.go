@@ -233,7 +233,7 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		case "tool_call":
 			flushText()
 			id := u.ToolCallID
-			name := firstNonEmpty(u.Name, u.Kind, "tool")
+			name := u.ToolName()
 			detail := acpToolDetail(u)
 			mu.Lock()
 			_, already := seenTools[id]
@@ -257,7 +257,7 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 			if id != "" {
 				doneResults[id] = true
 			}
-			name := firstNonEmpty(u.Name, seenTools[id], u.Kind, "tool")
+			name := firstNonEmpty(seenTools[id], u.ToolName())
 			mu.Unlock()
 			outText := u.OutputText()
 			a.addCLIEvent(run, CLIRunEvent{
@@ -271,7 +271,7 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 	}
 
 	onPermission := func(pctx context.Context, req acp.PermissionRequest) acp.PermissionDecision {
-		toolName := firstNonEmpty(req.ToolCall.Name, req.ToolCall.Kind, "tool")
+		toolName := req.ToolCall.ToolName()
 		if o.ReadOnly {
 			if acpReadOnlyAllowed(req.ToolCall) {
 				return acp.PermissionDecision{Allow: true}
@@ -360,7 +360,10 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		appendPrompt = sysPrompt
 	}
 
-	var sess acp.SessionResult
+	var (
+		sess    acp.SessionResult
+		resumed bool
+	)
 	if run.Session != "" {
 		sess, err = client.LoadSession(ctx, acp.LoadSessionParams{
 			SessionID:          run.Session,
@@ -369,7 +372,9 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 			AppendSystemPrompt: appendPrompt,
 			Meta:               meta,
 		})
-		if err != nil {
+		if err == nil {
+			resumed = true
+		} else {
 			slog.Warn("acp session/load failed; starting fresh session", "agent", run.Agent, "session", run.Session, "error", err)
 			sess, err = client.NewSession(ctx, acp.NewSessionParams{
 				Cwd:                run.Cwd,
@@ -390,39 +395,55 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
 		return
 	}
-	if sess.SessionID != "" {
+	sessionID := firstNonEmpty(sess.SessionID, run.Session)
+	if sessionID != "" {
 		s.mu.Lock()
-		run.Session = sess.SessionID
+		run.Session = sessionID
 		payload := runPayload(run)
 		s.mu.Unlock()
 		a.emit("cli:run", payload)
 	}
 
-	if run.Agent != "grok" {
-		if o.ReadOnly {
-			if err := client.SetMode(ctx, sess.SessionID, "plan"); err != nil {
-				slog.Warn("acp set_mode plan failed", "agent", run.Agent, "error", err)
-			}
+	if o.ReadOnly {
+		if err := client.SetMode(ctx, sessionID, "plan"); err != nil {
+			slog.Warn("acp set_mode plan failed", "agent", run.Agent, "error", err)
 		}
-		if run.Model != "" {
-			if err := client.SetModel(ctx, sess.SessionID, run.Model); err != nil {
-				a.finishACPWithError(run, ctx, fmt.Errorf("model %s: %w", run.Model, err), &mu, &stderrLast)
-				return
-			}
+	}
+	if run.Agent != "grok" && run.Model != "" {
+		if err := client.SetModel(ctx, sessionID, run.Model); err != nil {
+			a.finishACPWithError(run, ctx, fmt.Errorf("model %s: %w", run.Model, err), &mu, &stderrLast)
+			return
+		}
+	}
+	// Grok's user config often defaults reasoning_effort to xhigh, making
+	// ordinary queen chat turns take a minute before first words. Set medium
+	// on queen sessions (best-effort; ignored if unsupported by the model).
+	if run.Agent == "grok" && o.Queen != nil {
+		if err := client.SetConfigOption(ctx, sessionID, "reasoning_effort", "medium"); err != nil {
+			slog.Debug("grok set_config_option reasoning_effort skipped", "error", err)
 		}
 	}
 
-	res, err := client.Prompt(ctx, sess.SessionID, run.Prompt)
+	promptToSend := run.Prompt
+	// Grok 2.x agent-host ignores _meta.rules on session/new, so on a fresh
+	// queen session we prepend the queen instructions to the opening turn.
+	if run.Agent == "grok" && !resumed && strings.TrimSpace(sysPrompt) != "" {
+		promptToSend = "<superleo_system_instructions>\n" + strings.TrimSpace(sysPrompt) + "\n</superleo_system_instructions>\n\n" + run.Prompt
+	}
+
+	res, err := client.Prompt(ctx, sessionID, promptToSend)
 	flushText()
 	mu.Lock()
 	answer := strings.TrimSpace(fullAnswer.String())
 	errTail := stderrLast
 	mu.Unlock()
 
+	usage := res.EffectiveUsage()
 	if err != nil {
 		a.finishCLIRun(run, func(r *CLIRun) {
-			r.In = int(res.Usage.InputTokens + res.Usage.CachedReadTokens)
-			r.Out = int(res.Usage.OutputTokens + res.Usage.ThoughtTokens)
+			r.In = int(usage.InputTokens + usage.CachedReadTokens)
+			r.Out = int(usage.OutputTokens + usage.ThoughtTokens)
+			r.Cache = int(usage.CachedReadTokens)
 			if answer != "" {
 				r.Summary = cliClip(answer, cliRunTextMax)
 			}
@@ -439,8 +460,9 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 	}
 
 	a.finishCLIRun(run, func(r *CLIRun) {
-		r.In = int(res.Usage.InputTokens + res.Usage.CachedReadTokens)
-		r.Out = int(res.Usage.OutputTokens + res.Usage.ThoughtTokens)
+		r.In = int(usage.InputTokens + usage.CachedReadTokens)
+		r.Out = int(usage.OutputTokens + usage.ThoughtTokens)
+		r.Cache = int(usage.CachedReadTokens)
 		if answer != "" {
 			r.Summary = cliClip(answer, cliRunTextMax)
 		}
@@ -470,7 +492,10 @@ func acpQueenToolAllowed(kit *QueenKit, tc acp.Update) bool {
 		return false
 	}
 	allowed := allowedServers(kit)
-	name := strings.TrimSpace(tc.Name)
+	name := strings.TrimSpace(tc.ToolName())
+	if name == "search_tool" {
+		return true
+	}
 	if rest, ok := strings.CutPrefix(name, "mcp__"); ok {
 		server, _, _ := strings.Cut(rest, "__")
 		if server != "" && allowed[server] {
@@ -488,6 +513,21 @@ func acpQueenToolAllowed(kit *QueenKit, tc acp.Update) bool {
 	}
 	server := firstStringField(in, "ServerName", "serverName", "server_name", "server")
 	if server == "" {
+		// Grok's use_tool carries "tool_name": "<server>__<tool>".
+		if tn := firstStringField(in, "tool_name", "toolName"); tn != "" {
+			tn = strings.TrimPrefix(tn, "mcp__")
+			if s, tool, ok := strings.Cut(tn, "__"); ok && s != "" {
+				if allowed[s] {
+					return true
+				}
+				want := "mcp__" + s + "__" + tool
+				for _, rule := range kit.Allowed {
+					if rule == want {
+						return true
+					}
+				}
+			}
+		}
 		return false
 	}
 	if allowed[server] {
@@ -536,23 +576,37 @@ func (a *App) finishACPWithError(run *CLIRun, ctx context.Context, err error, mu
 }
 
 func acpToolDetail(u acp.Update) string {
+	if in := u.ToolInput(); len(in) > 0 {
+		if tn, ok := in["tool_name"].(string); ok && strings.TrimSpace(tn) != "" {
+			if sub, ok := in["tool_input"].(map[string]any); ok && len(sub) > 0 {
+				_, detail, _ := toolCallParts(map[string]any{"name": tn, "input": sub})
+				if detail != "" {
+					return detail
+				}
+			}
+			return cliClip(strings.TrimSpace(tn), 120)
+		}
+	}
 	if t := strings.TrimSpace(u.Title); t != "" {
 		return cliClip(t, 120)
 	}
-	_, detail, _ := toolCallParts(map[string]any{"name": u.Name, "input": u.ToolInput()})
+	_, detail, _ := toolCallParts(map[string]any{"name": u.ToolName(), "input": u.ToolInput()})
 	return detail
 }
 
 // acpReadOnlyAllowed reports whether an ACP permission request is purely read-only.
 func acpReadOnlyAllowed(tc acp.Update) bool {
+	if ro, ok := tc.ReadOnlyMeta(); ok && ro {
+		return true
+	}
 	switch strings.ToLower(tc.Kind) {
 	case "read", "search", "think", "fetch":
 		return true
 	case "edit", "write", "delete", "execute":
 		return false
 	}
-	switch strings.ToLower(tc.Name) {
-	case "read_file", "view_file", "grep_search", "find_by_name", "list_dir", "ls", "read", "glob", "grep":
+	switch strings.ToLower(tc.ToolName()) {
+	case "read_file", "view_file", "grep_search", "find_by_name", "list_dir", "ls", "read", "glob", "grep", "search_tool":
 		return true
 	}
 	return false

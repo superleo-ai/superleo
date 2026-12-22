@@ -83,15 +83,19 @@ func TestHelperACPServer(t *testing.T) {
 					continue
 				}
 			}
+			res := map[string]any{
+				"modes": map[string]any{"currentModeId": "default"},
+			}
+			// Simulate spec-compliant session/load omitting sessionId when mode=omit-load-id.
+			if env.Method == "session/new" || mode != "omit-load-id" {
+				res["sessionId"] = sid
+			}
 			send(map[string]any{
 				"jsonrpc": "2.0",
 				"id":      env.ID,
-				"result": map[string]any{
-					"sessionId": sid,
-					"modes":     map[string]any{"currentModeId": "default"},
-				},
+				"result":  res,
 			})
-		case "session/set_mode", "session/set_model":
+		case "session/set_mode", "session/set_model", "session/set_config_option":
 			send(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{}})
 		case "session/cancel":
 			var p struct {
@@ -428,5 +432,62 @@ func TestMCPServerMarshalJSONEmitsRequiredEmptyArrays(t *testing.T) {
 	}
 	if got := string(stdioRaw); got != `{"name":"noted","command":"/opt/noted","args":[],"env":[]}` {
 		t.Fatalf("stdio mcp server json: %s", got)
+	}
+}
+
+func TestLoadSessionPreservesIDWhenOmittedAndSetConfigOption(t *testing.T) {
+	c := startMockClient(t, "omit-load-id", nil, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := c.Initialize(ctx); err != nil {
+		t.Fatal(err)
+	}
+	sess, err := c.LoadSession(ctx, LoadSessionParams{SessionID: "sess-existing", Cwd: "/tmp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.SessionID != "sess-existing" {
+		t.Fatalf("expected LoadSession to preserve SessionID, got %q", sess.SessionID)
+	}
+	if err := c.SetConfigOption(ctx, sess.SessionID, "reasoning_effort", "medium"); err != nil {
+		t.Fatalf("SetConfigOption failed: %v", err)
+	}
+}
+
+func TestPromptResultEffectiveUsageAndGrokToolUpdate(t *testing.T) {
+	raw := []byte(`{"stopReason":"end_turn","_meta":{"usage":{"inputTokens":42914,"outputTokens":126,"cachedReadTokens":2560,"reasoningTokens":116,"totalTokens":43040}}}`)
+	var pr PromptResult
+	if err := json.Unmarshal(raw, &pr); err != nil {
+		t.Fatal(err)
+	}
+	u := pr.EffectiveUsage()
+	if u.InputTokens != 42914 || u.OutputTokens != 126 || u.CachedReadTokens != 2560 || u.ThoughtTokens != 116 {
+		t.Fatalf("unexpected EffectiveUsage: %+v", u)
+	}
+
+	upd := Update{
+		Title:    "use_tool",
+		RawInput: map[string]any{"tool_name": "hive__superleo_ping", "tool_input": map[string]any{}},
+		RawOutput: map[string]any{
+			"type": "MCP", "server_name": "hive", "tool_name": "superleo_ping",
+			"output": map[string]any{"Ok": map[string]any{"content": []any{map[string]any{"type": "text", "text": "HIVE_ALIVE_999"}}}},
+		},
+	}
+	if got := upd.ToolName(); got != "mcp__hive__superleo_ping" {
+		t.Fatalf("ToolName=%q", got)
+	}
+	if got := upd.OutputText(); got != "HIVE_ALIVE_999" {
+		t.Fatalf("OutputText=%q", got)
+	}
+	if upd.ToolFailed() {
+		t.Fatal("expected ToolFailed=false")
+	}
+
+	errUpd := Update{
+		Status:    "completed",
+		RawOutput: map[string]any{"output": map[string]any{"Err": "denied"}},
+	}
+	if !errUpd.ToolFailed() || errUpd.OutputText() != "denied" {
+		t.Fatalf("expected Err output to mark failed: failed=%v text=%q", errUpd.ToolFailed(), errUpd.OutputText())
 	}
 }
