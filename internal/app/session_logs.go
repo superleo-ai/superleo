@@ -57,6 +57,11 @@ func sessionLogFile(cli, session string) (string, error) {
 		pats = []string{filepath.Join(home, ".codex", "sessions", "*", "*", "*", "rollout-*"+session+".jsonl")}
 	case "pi":
 		pats = []string{filepath.Join(home, ".pi", "agent", "sessions", "*", "*_"+session+".jsonl")}
+	case "agy":
+		pats = []string{
+			filepath.Join(home, ".gemini", "antigravity-cli", "brain", session, ".system_generated", "logs", "transcript.jsonl"),
+			filepath.Join(home, ".gemini", "antigravity", "brain", session, ".system_generated", "logs", "transcript.jsonl"),
+		}
 	default:
 		return "", fmt.Errorf("%s keeps no log SuperLeo can read", cli)
 	}
@@ -132,6 +137,9 @@ func readSessionLog(cli, session string) (SessionLog, error) {
 // when the line says it.
 func sessionLine(cli string, m map[string]any) ([]CLIRunEvent, string) {
 	at := lineTime(m["timestamp"])
+	if at.IsZero() {
+		at = lineTime(m["created_at"])
+	}
 	switch cli {
 	case "claude":
 		return claudeLine(m, at), str(m["cwd"])
@@ -139,6 +147,8 @@ func sessionLine(cli string, m map[string]any) ([]CLIRunEvent, string) {
 		return codexLine(m, at)
 	case "pi":
 		return piLine(m, at)
+	case "agy":
+		return agyLine(m, at), ""
 	}
 	return nil, ""
 }
@@ -393,6 +403,86 @@ func piLine(m map[string]any, at time.Time) ([]CLIRunEvent, string) {
 		}
 	}
 	return out, ""
+}
+
+func agyLine(m map[string]any, at time.Time) []CLIRunEvent {
+	switch str(m["type"]) {
+	case "USER_INPUT":
+		if src := str(m["source"]); src != "" && src != "USER_EXPLICIT" {
+			return nil
+		}
+		return youSaid(extractAgyUserRequest(str(m["content"])), at)
+	case "PLANNER_RESPONSE":
+		var out []CLIRunEvent
+		if txt := str(m["content"]); txt != "" {
+			out = append(out, said(txt, at)...)
+		}
+		if calls, ok := m["tool_calls"].([]any); ok {
+			for _, tc := range calls {
+				tcm, _ := tc.(map[string]any)
+				if tcm == nil {
+					continue
+				}
+				name := strings.TrimPrefix(str(tcm["name"]), "default_api:")
+				if name == "" {
+					continue
+				}
+				out = append(out, CLIRunEvent{
+					At:     at,
+					Kind:   "tool",
+					Tool:   name,
+					Detail: agyBriefInput(tcm["args"]),
+					CallID: str(tcm["id"]),
+				})
+			}
+		}
+		return out
+	case "GENERIC":
+		if str(m["source"]) != "MODEL" {
+			return nil
+		}
+		txt := stripAgyToolMeta(str(m["content"]))
+		if txt == "" {
+			return nil
+		}
+		return []CLIRunEvent{{At: at, Kind: "result", Text: cliClip(txt, 600)}}
+	}
+	return nil
+}
+
+func extractAgyUserRequest(s string) string {
+	const openTag, closeTag = "<USER_REQUEST>", "</USER_REQUEST>"
+	if i := strings.Index(s, openTag); i >= 0 {
+		rest := s[i+len(openTag):]
+		if j := strings.Index(rest, closeTag); j >= 0 {
+			return strings.TrimSpace(rest[:j])
+		}
+		return strings.TrimSpace(rest)
+	}
+	return strings.TrimSpace(s)
+}
+
+func stripAgyToolMeta(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	i := 0
+	for i < len(lines) && (strings.HasPrefix(lines[i], "Created At:") || strings.HasPrefix(lines[i], "Completed At:")) {
+		i++
+	}
+	return strings.TrimSpace(strings.Join(lines[i:], "\n"))
+}
+
+func agyBriefInput(v any) string {
+	if m, ok := v.(map[string]any); ok {
+		for _, k := range []string{"toolSummary", "CommandLine", "Path", "Prompt", "Description", "query", "ToolName"} {
+			if s, ok := m[k].(string); ok && s != "" {
+				if u, err := strconv.Unquote(s); err == nil {
+					s = u
+				}
+				return cliClip(s, 200)
+			}
+		}
+	}
+	return briefInput(v)
 }
 
 // youSaid is what the person typed; the wrappers the CLIs put around

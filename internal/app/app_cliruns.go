@@ -565,7 +565,7 @@ func (a *App) finishCLIRun(run *CLIRun, set func(*CLIRun)) {
 
 func (a *App) addCLIEvent(run *CLIRun, e CLIRunEvent) {
 	s := a.cliStore()
-	if e.Kind == "delta" {
+	if e.Kind == "delta" || e.Kind == "thought" {
 		// Only the turn wants these. They are sent on from where the CLI
 		// runs, for a core mirroring it, and kept nowhere.
 		s.mu.Lock()

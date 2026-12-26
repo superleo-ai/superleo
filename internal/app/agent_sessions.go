@@ -45,7 +45,7 @@ type CodingSession struct {
 }
 
 // sessionLogCLIs are the CLIs whose logs readSessionLog understands.
-var sessionLogCLIs = map[string]bool{"claude": true, "codex": true, "pi": true}
+var sessionLogCLIs = map[string]bool{"claude": true, "codex": true, "pi": true, "agy": true}
 
 // CodingSessions lists every coding agent conversation, newest first.
 func (a *App) CodingSessions() []CodingSession {

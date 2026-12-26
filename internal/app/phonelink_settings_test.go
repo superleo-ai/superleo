@@ -15,13 +15,13 @@ import (
 func TestPhoneURLsOrder(t *testing.T) {
 	got := phoneURLs([]string{"192.168.1.5", "10.0.0.2"}, 43561,
 		[]string{"https://desk.example.com", "https://frp.example.net:7443"},
-		"abcdefghijklmnop", "gateway.superleo.cn:443", "relay.example.com:43443")
+		"abcdefghijklmnop", "gateway.superleo.app:443", "relay.example.com:43443")
 	want := []string{
 		"https://192.168.1.5:43561",
 		"https://10.0.0.2:43561",
 		"https://desk.example.com",
 		"https://frp.example.net:7443",
-		"https://abcdefghijklmnop.gateway.superleo.cn",
+		"https://abcdefghijklmnop.gateway.superleo.app",
 		"https://abcdefghijklmnop.relay.example.com:43443",
 	}
 	if !reflect.DeepEqual(got, want) {
@@ -48,7 +48,7 @@ func TestRelayAddrFromTheSetting(t *testing.T) {
 			t.Errorf("relayAddrs(%q) = %q, want %q", setting, got, want)
 		}
 	}
-	if def != "gateway.superleo.cn:443,gateway.superleo.app:443" {
+	if def != "gateway.superleo.app:443" {
 		t.Fatalf("default relays %q", def)
 	}
 }

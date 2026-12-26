@@ -82,7 +82,21 @@ func TestHelperGrokACP(t *testing.T) {
 		case "session/new":
 			write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{"sessionId": "sess-grok-1"}})
 		case "session/load":
-			// Real Grok 2.x omits sessionId in session/load results per ACP spec.
+			// Real Grok 2.x replays prior turns' session/update notifications
+			// during session/load per the ACP spec, and omits sessionId in the
+			// result. These replayed updates must never leak into the new turn.
+			say(write, "PRIOR TURN REPLAY SHOULD BE IGNORED ")
+			write(map[string]any{
+				"jsonrpc": "2.0", "method": "session/update",
+				"params": map[string]any{
+					"sessionId": "sess-grok-1",
+					"update": map[string]any{
+						"sessionUpdate": "tool_call",
+						"toolCallId":    "old-t1",
+						"title":         "old_replayed_tool",
+					},
+				},
+			})
 			write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{"modes": map[string]any{"currentModeId": "default"}}})
 		case "session/set_config_option", "session/set_mode":
 			write(map[string]any{"jsonrpc": "2.0", "id": env.ID, "result": map[string]any{}})

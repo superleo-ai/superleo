@@ -175,7 +175,7 @@ func TestEveryDomainNamesTheSameComputer(t *testing.T) {
 			t.Fatalf("%s: %q %v", name, got, ok)
 		}
 	}
-	for _, name := range []string{id + ".gateway.superleo.cn", "gateway.superleo.app", "x." + id + ".gateway.superleo.app"} {
+	for _, name := range []string{id + ".gateway.example.net", "gateway.superleo.app", "x." + id + ".gateway.superleo.app"} {
 		if _, ok := s.idFor(name); ok {
 			t.Fatalf("%s was accepted", name)
 		}

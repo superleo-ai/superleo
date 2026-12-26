@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/liliang-cn/superleo/internal/acp"
 	"github.com/liliang-cn/superleo/internal/backend"
@@ -200,6 +201,7 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 
 	var (
 		mu          sync.Mutex
+		prompting   atomic.Bool
 		textBuf     strings.Builder
 		fullAnswer  strings.Builder
 		seenTools   = map[string]string{}
@@ -219,8 +221,18 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 	}
 
 	onUpdate := func(u acp.Update) {
+		// Per ACP spec, session/load replays prior turns' session/update
+		// notifications (agent_message_chunk, tool_call, etc.) before
+		// returning. Drop everything until session/prompt actually starts
+		// so historical turns never leak into the new reply.
+		if !prompting.Load() {
+			return
+		}
 		switch u.SessionUpdate {
 		case "agent_thought_chunk":
+			if t := u.ChunkText(); t != "" {
+				a.addCLIEvent(run, CLIRunEvent{Kind: "thought", Text: t})
+			}
 			return
 		case "agent_message_chunk":
 			if t := u.ChunkText(); t != "" {
@@ -431,7 +443,9 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		promptToSend = "<superleo_system_instructions>\n" + strings.TrimSpace(sysPrompt) + "\n</superleo_system_instructions>\n\n" + run.Prompt
 	}
 
+	prompting.Store(true)
 	res, err := client.Prompt(ctx, sessionID, promptToSend)
+	prompting.Store(false)
 	flushText()
 	mu.Lock()
 	answer := strings.TrimSpace(fullAnswer.String())

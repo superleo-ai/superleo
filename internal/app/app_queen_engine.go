@@ -377,6 +377,7 @@ func (a *App) routeToEngine(requestID, sessionID, engine, message string, busy b
 		// the person's answer.
 		holds := !queenEngineTraits(eng).Streams
 		held, holding := "", false
+		var work turnWork
 		flush := func() {
 			if holding {
 				holding = false
@@ -385,11 +386,18 @@ func (a *App) routeToEngine(requestID, sessionID, engine, message string, busy b
 		}
 		o.Watch = func(e CLIRunEvent) {
 			switch e.Kind {
+			case "thought":
+				if e.Text != "" {
+					work.addThinking(e.Text)
+					a.emit("chat:event", tag(map[string]any{"type": "thinking", "content": e.Text}))
+				}
 			case "delta":
+				work.noteAnswer()
 				flush()
 				write(e.Text)
 				fresh = false
 			case "text":
+				work.noteAnswer()
 				last = e.Text
 				if fresh && !holds {
 					if said.Len() == 0 && !holding {
@@ -402,11 +410,15 @@ func (a *App) routeToEngine(requestID, sessionID, engine, message string, busy b
 				fresh = true
 			case "tool":
 				flush()
-				a.emit("chat:event", tag(map[string]any{"type": "tool_call", "tool": shortTool(e.Tool),
+				tn := shortTool(e.Tool)
+				work.addTool(tn, e.Detail)
+				a.emit("chat:event", tag(map[string]any{"type": "tool_call", "tool": tn,
 					"args": map[string]any{"detail": e.Detail}}))
 			case "result":
 				flush()
-				a.emit("chat:event", tag(map[string]any{"type": "tool_result", "tool": shortTool(e.Tool),
+				tn := shortTool(e.Tool)
+				work.addResult(tn, e.Text, e.Failed)
+				a.emit("chat:event", tag(map[string]any{"type": "tool_result", "tool": tn,
 					"result": map[string]any{"ok": !e.Failed, "output": e.Text}}))
 			case "note":
 				if e.Text == "waiting for approval" {
@@ -460,7 +472,15 @@ func (a *App) routeToEngine(requestID, sessionID, engine, message string, busy b
 			if engineCLI(eng) == "claude" && o.Prev != nil && r.Session == o.Prev.Session && cost >= o.Prev.CostUSD {
 				cost -= o.Prev.CostUSD
 			}
-			recordTurnTimeBy(sessionID, message, started, time.Since(started), turnBy{Engine: eng, CostUSD: cost, InPlaceOf: inPlaceOf})
+			thinking, thinkingMs, tools := work.snapshot()
+			recordTurnTimeBy(sessionID, message, started, time.Since(started), turnBy{
+				Engine:     eng,
+				CostUSD:    cost,
+				InPlaceOf:  inPlaceOf,
+				Thinking:   thinking,
+				ThinkingMs: thinkingMs,
+				Tools:      tools,
+			})
 			done := tag(map[string]any{"final": answer})
 			if inPlaceOf != "" {
 				done["final"] = inPlaceNote(inPlaceOf, eng) + answer

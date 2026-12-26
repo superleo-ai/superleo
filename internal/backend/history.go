@@ -57,6 +57,21 @@ type ChatTurn struct {
 	// StandInFor is the queen engine SuperLeo's own agent answered for, when
 	// it could not.
 	StandInFor string `json:"stand_in_for,omitempty"`
+	// Thinking is the model or engine's persisted reasoning trace for this turn,
+	// and ThinkingMs is how long it spent thinking before answering.
+	Thinking   string         `json:"thinking,omitempty"`
+	ThinkingMs int64          `json:"thinking_ms,omitempty"`
+	// Tools holds the persisted tool calls (name, args detail, output, failure)
+	// so reopened conversations keep expandable tool traces alongside the answer.
+	Tools []ChatToolCall `json:"tools,omitempty"`
+}
+
+// ChatToolCall is one persisted tool invocation recorded during a turn.
+type ChatToolCall struct {
+	Tool   string `json:"tool"`
+	Detail string `json:"detail,omitempty"`
+	Output string `json:"output,omitempty"`
+	Failed bool   `json:"failed,omitempty"`
 }
 
 // maxTitle caps how much of the opening message becomes a session title.

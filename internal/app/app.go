@@ -1053,8 +1053,15 @@ func (a *App) ownTurn(requestID, sessionID, message string, imagePaths []string,
 		defer cancel()
 		defer a.untrackRun(requestID)
 		defer a.openTurns.Delete(requestID)
+		var work turnWork
 		defer func() {
-			recordTurnTimeBy(sessionID, asked, askedAt, time.Since(askedAt), turnBy{StoodInFor: standIn})
+			thinking, thinkingMs, tools := work.snapshot()
+			recordTurnTimeBy(sessionID, asked, askedAt, time.Since(askedAt), turnBy{
+				StoodInFor: standIn,
+				Thinking:   thinking,
+				ThinkingMs: thinkingMs,
+				Tools:      tools,
+			})
 		}()
 
 		driver.Emit(backend.AvatarEvent{Type: "state", State: backend.AvatarStateThinking})
@@ -1074,10 +1081,20 @@ func (a *App) ownTurn(requestID, sessionID, message string, imagePaths []string,
 		}
 		turn, err := svc.StreamTurn(ctx, sessionID, message, imagePaths, func(ev *agent.Event) {
 			switch ev.Type {
+			case agent.EventTypeThinking:
+				work.addThinking(ev.Content)
+			case agent.EventTypePartial:
+				if strings.TrimSpace(ev.Content) != "" {
+					work.noteAnswer()
+				}
 			case agent.EventTypeToolCall:
 				open.call(ev.ToolName)
+				if ev.DebugType != "ptc_inner" {
+					work.addTool(ev.ToolName, backend.LiveTool(ev.ToolName, ev.ToolArgs))
+				}
 			case agent.EventTypeToolResult:
 				open.result(ev.ToolName)
+				work.addResult(ev.ToolName, backend.LiveResult(ev.ToolResult), toolEventFailed(ev))
 			}
 			if taskID != "" {
 				resultLen := 0

@@ -43,6 +43,104 @@ type turnBy struct {
 	// InPlaceOf is the engine first in the queen's list when another engine
 	// of hers answered for it (queen_engine_chain.go).
 	InPlaceOf string `json:"i,omitempty"`
+	// Thinking and Tools preserve the turn's reasoning trace and tool calls
+	// so reopened conversations do not lose them once streaming finishes.
+	Thinking   string                 `json:"th,omitempty"`
+	ThinkingMs int64                  `json:"tms,omitempty"`
+	Tools      []backend.ChatToolCall `json:"tl,omitempty"`
+}
+
+const (
+	turnThinkingMax = 32 * 1024
+	turnToolsMax    = 40
+	turnToolOutMax  = 2048
+)
+
+// turnWork records a turn's reasoning text and tool calls while it streams,
+// producing a compact snapshot for turn-times persistence when the turn ends.
+type turnWork struct {
+	mu            sync.Mutex
+	thinking      strings.Builder
+	thinkingStart time.Time
+	thinkingMs    int64
+	tools         []backend.ChatToolCall
+}
+
+func (w *turnWork) addThinking(chunk string) {
+	if chunk == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.thinkingStart.IsZero() {
+		w.thinkingStart = time.Now()
+	}
+	if w.thinking.Len() < turnThinkingMax {
+		rem := turnThinkingMax - w.thinking.Len()
+		if len(chunk) > rem {
+			chunk = chunk[:rem]
+		}
+		w.thinking.WriteString(chunk)
+	}
+}
+
+func (w *turnWork) noteAnswer() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.thinkingMs == 0 && !w.thinkingStart.IsZero() {
+		ms := time.Since(w.thinkingStart).Milliseconds()
+		if ms < 100 {
+			ms = 100
+		}
+		w.thinkingMs = ms
+	}
+}
+
+func (w *turnWork) addTool(tool, detail string) {
+	tool = strings.TrimSpace(tool)
+	if tool == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.tools) >= turnToolsMax {
+		return
+	}
+	w.tools = append(w.tools, backend.ChatToolCall{
+		Tool:   tool,
+		Detail: cliClip(strings.TrimSpace(detail), 400),
+	})
+}
+
+func (w *turnWork) addResult(tool, output string, failed bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	out := cliClip(strings.TrimSpace(output), turnToolOutMax)
+	for i := len(w.tools) - 1; i >= 0; i-- {
+		if w.tools[i].Output == "" && !w.tools[i].Failed && (tool == "" || w.tools[i].Tool == tool) {
+			w.tools[i].Output = out
+			w.tools[i].Failed = failed
+			return
+		}
+	}
+}
+
+func (w *turnWork) snapshot() (thinking string, thinkingMs int64, tools []backend.ChatToolCall) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	thinking = strings.TrimSpace(w.thinking.String())
+	thinkingMs = w.thinkingMs
+	if thinkingMs == 0 && !w.thinkingStart.IsZero() && thinking != "" {
+		ms := time.Since(w.thinkingStart).Milliseconds()
+		if ms < 100 {
+			ms = 100
+		}
+		thinkingMs = ms
+	}
+	if len(w.tools) > 0 {
+		tools = append([]backend.ChatToolCall(nil), w.tools...)
+	}
+	return thinking, thinkingMs, tools
 }
 
 var turnTimesMu sync.Mutex
@@ -93,6 +191,7 @@ func readTurnTimes(sessionID string) []turnTime {
 	defer func() { _ = f.Close() }()
 	var out []turnTime
 	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
 	for sc.Scan() {
 		var t turnTime
 		if json.Unmarshal(sc.Bytes(), &t) == nil {
@@ -133,6 +232,7 @@ func withTurnTimes(sessionID string, turns []backend.ChatTurn) []backend.ChatTur
 				t.At = open.At.Add(time.Duration(open.ElapsedMs) * time.Millisecond).Format(time.RFC3339)
 				t.ElapsedMs = open.ElapsedMs
 				t.Engine, t.CostUSD, t.StandInFor = open.Engine, open.CostUSD, open.StoodInFor
+				t.Thinking, t.ThinkingMs, t.Tools = open.Thinking, open.ThinkingMs, open.Tools
 				if open.StoodInFor != "" {
 					t.Content = standInNote(open.StoodInFor) + t.Content
 				} else if open.InPlaceOf != "" && open.Engine != "" {

@@ -29,11 +29,8 @@ const DefaultHost = "relay.superleo.app"
 // an address names no port.
 const DefaultPort = "43443"
 
-// Defaults are the relays a computer uses when nothing else is set: one
-// name in China and one outside, both on 443, and behind each the same
-// relays (on dell first, qc-jp when it is down), which pass phones on to
-// one another.
-var Defaults = []string{"gateway.superleo.cn:443", "gateway.superleo.app:443"}
+// Defaults are the relays a computer uses when nothing else is set.
+var Defaults = []string{"gateway.superleo.app:443"}
 
 const magic = "SAIR1 "
 

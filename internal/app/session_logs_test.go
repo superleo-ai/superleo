@@ -61,3 +61,44 @@ func TestClaudeSessionPictures(t *testing.T) {
 		}
 	}
 }
+
+func TestAgySessionLog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	dir := filepath.Join(home, ".gemini", "antigravity-cli", "brain", "conv-1", ".system_generated", "logs")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lines := []string{
+		`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","created_at":"2026-12-26T02:29:35Z","content":"<USER_REQUEST>\n修一下手机连接\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nnow\n</ADDITIONAL_METADATA>"}`,
+		`{"step_index":1,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","created_at":"2026-12-26T02:29:36Z","content":"injected system message"}`,
+		`{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","created_at":"2026-12-26T02:29:37Z","content":"正在排查中","tool_calls":[{"name":"default_api:run_command","args":{"toolSummary":"\"Check ports\"","CommandLine":"\"lsof -i\""}}]}`,
+		`{"step_index":3,"source":"MODEL","type":"GENERIC","created_at":"2026-12-26T02:29:38Z","content":"Created At: 2026-12-26\nCompleted At: 2026-12-26\nLISTEN :43561"}`,
+	}
+	if err := os.WriteFile(filepath.Join(dir, "transcript.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	log, err := readSessionLog("agy", "conv-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(log.Events) != 4 {
+		t.Fatalf("got %d events: %+v", len(log.Events), log.Events)
+	}
+	if log.Events[0].Kind != "you" || log.Events[0].Text != "修一下手机连接" {
+		t.Fatalf("event 0: %+v", log.Events[0])
+	}
+	if log.Events[1].Kind != "text" || log.Events[1].Text != "正在排查中" {
+		t.Fatalf("event 1: %+v", log.Events[1])
+	}
+	if log.Events[2].Kind != "tool" || log.Events[2].Tool != "run_command" || log.Events[2].Detail != "Check ports" {
+		t.Fatalf("event 2: %+v", log.Events[2])
+	}
+	if log.Events[3].Kind != "result" || log.Events[3].Text != "LISTEN :43561" {
+		t.Fatalf("event 3: %+v", log.Events[3])
+	}
+	if !sessionLogCLIs["agy"] {
+		t.Fatal("agy missing from sessionLogCLIs")
+	}
+}
