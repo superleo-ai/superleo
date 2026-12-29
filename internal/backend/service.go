@@ -1135,7 +1135,7 @@ The hive is the "hive" MCP server: a tool named hive_x below is superleo_hive_x 
 	} else {
 		out += queenChineseName
 	}
-	return out + queenNameSection(s)
+	return out + externalBrowserSection(s.browserMode()) + externalDesktopSection(s.desktopControl()) + queenNameSection(s)
 }
 
 // answerLanguageRule is how every queen answers, her own agent or not.

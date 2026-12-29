@@ -26,9 +26,20 @@ func TestAnOutsideQueenReadsTheQueensOwnPrompt(t *testing.T) {
 	if hiveSection(s.Hive) != queenSection(s.Hive) {
 		t.Fatal("the queen's two prompts differ")
 	}
+	t.Setenv("SUPERLEO_BROWSER_MODE", "")
+	t.Setenv("SUPERLEO_DESKTOP", "")
 	alone := ExternalQueenPrompt(&Settings{})
 	if strings.Contains(alone, "hive_x") || strings.Contains(alone, "In the hive") {
 		t.Fatalf("a standalone install was told about a hive:\n%s", alone)
+	}
+	if strings.Contains(alone, "superleo_desktop_windows") || strings.Contains(alone, `through the "browser" MCP server`) {
+		t.Fatalf("off browser/desktop were advertised in prompt:\n%s", alone)
+	}
+	withCaps := ExternalQueenPrompt(&Settings{BrowserMode: BrowserModeOwn, DesktopControl: true})
+	for _, want := range []string{`through the "browser" MCP server`, "superleo_desktop_windows", "superleo_desktop_snapshot", "superleo_desktop_click"} {
+		if !strings.Contains(withCaps, want) {
+			t.Fatalf("missing %q in prompt with browser+desktop on:\n%s", want, withCaps)
+		}
 	}
 }
 

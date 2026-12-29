@@ -34,18 +34,18 @@ import (
 // runtime that a clean machine may not have.
 
 // AgentBrowserVersion is the agent-browser release SuperLeo runs.
-const AgentBrowserVersion = "0.40.0"
+const AgentBrowserVersion = "0.45.1"
 
 // agentBrowserDigests are the release assets' SHA-256, as GitHub published
-// them for v0.40.0. A download that does not match is discarded.
+// them for v0.45.1. A download that does not match is discarded.
 var agentBrowserDigests = map[string]string{
-	"agent-browser-darwin-arm64":     "b064c9107a0431c76d8916e47c2c8ac322f49c2b2720d6c9036ab538ec1ed911",
-	"agent-browser-darwin-x64":       "478cba056938c5cde286fbeea3994a8b8144f2e18f054684b93abb80c0340d25",
-	"agent-browser-linux-arm64":      "f33b4dd9bd7707ad952125937f9de18f93548c5d51283b18092fe21ced6b9e53",
-	"agent-browser-linux-musl-arm64": "3d4352c0b39f173896aa12af0e63d5905ac8ce7c95575fe6f1f93ce21f9b9e26",
-	"agent-browser-linux-musl-x64":   "aeebf976eb429064efb10179ccdf737ec7d798c019bae7067ce2751c9c6e176a",
-	"agent-browser-linux-x64":        "da26cc8029c004325b960fa955951063380cb61e622cc580fd5adf3aa89e4676",
-	"agent-browser-win32-x64.exe":    "b142ca8946efda2d506e0947b232596e7949f08296e6b953b57f63eb50fee751",
+	"agent-browser-darwin-arm64":     "2d066f18d715ef7e89eb5bd4026cd2a266e9532c9e1dcd07fe018bdf87183fc7",
+	"agent-browser-darwin-x64":       "8bedfd15ffc822f171ea835272d2afb0524489ecbf1204ea4d52d8c8dcf17e7b",
+	"agent-browser-linux-arm64":      "dfb777dc8730ed24ddbb9f832265307d3027c302660a04bd6c83f60fc7dc78c3",
+	"agent-browser-linux-musl-arm64": "e3557e14509dcdb6cbdc18d8c740a1dd95470e185d54ee555aea28c2164d8c5d",
+	"agent-browser-linux-musl-x64":   "34c35e3092926ac095dc36a1772980463a1d10012d2a93699bc253869b013a55",
+	"agent-browser-linux-x64":        "02a8212b11c45807eea77cee4dd3cd394f5b7574106d3b7f9d289fc23b934603",
+	"agent-browser-win32-x64.exe":    "a90d64f8b010b0fcba570b4835ccbf8e5b6ca3b0ac9bc325ecb03fa96b19fa29",
 }
 
 // BrowserMCPName is the MCP server the browser is mounted as; its tools reach
@@ -237,6 +237,79 @@ func (s *Service) BrowserConnect(ctx context.Context) error {
 	return b.ensureOwnTab(ctx)
 }
 
+func normalizeBrowserURL(raw string) (string, error) {
+	u := strings.TrimSpace(raw)
+	if u == "" {
+		return "", fmt.Errorf("URL is empty")
+	}
+	lower := strings.ToLower(u)
+	if strings.Contains(u, "://") || strings.HasPrefix(lower, "about:") || strings.HasPrefix(lower, "chrome:") || strings.HasPrefix(lower, "file:") {
+		return u, nil
+	}
+	return "https://" + u, nil
+}
+
+// ensurePanelTab prepares the active tab for an interactive panel action so
+// navigating from the desktop panel never hijacks the person's own Chrome tab.
+func (b *browserRuntime) ensurePanelTab(ctx context.Context) error {
+	if b.mode != BrowserModeChrome {
+		return nil
+	}
+	if b.bridge != nil {
+		if err := b.bridgeReady(); err != nil {
+			return err
+		}
+		return b.ensureBridgeTab(ctx)
+	}
+	return b.ensureOwnTab(ctx)
+}
+
+// BrowserNavigate opens rawURL in the active SuperLeo browser session.
+func (s *Service) BrowserNavigate(ctx context.Context, rawURL string) error {
+	if s == nil || s.browser == nil || !s.browser.ready.Load() {
+		return fmt.Errorf("the browser is not on")
+	}
+	target, err := normalizeBrowserURL(rawURL)
+	if err != nil {
+		return err
+	}
+	b := s.browser
+	defer b.forgetStream()
+	if err := b.ensurePanelTab(ctx); err != nil {
+		return err
+	}
+	_, err = b.run(ctx, "open", target)
+	return err
+}
+
+// BrowserBack navigates back in the active SuperLeo browser tab.
+func (s *Service) BrowserBack(ctx context.Context) error {
+	if s == nil || s.browser == nil || !s.browser.ready.Load() {
+		return fmt.Errorf("the browser is not on")
+	}
+	b := s.browser
+	defer b.forgetStream()
+	if err := b.ensurePanelTab(ctx); err != nil {
+		return err
+	}
+	_, err := b.run(ctx, "back")
+	return err
+}
+
+// BrowserReload reloads the active SuperLeo browser tab.
+func (s *Service) BrowserReload(ctx context.Context) error {
+	if s == nil || s.browser == nil || !s.browser.ready.Load() {
+		return fmt.Errorf("the browser is not on")
+	}
+	b := s.browser
+	defer b.forgetStream()
+	if err := b.ensurePanelTab(ctx); err != nil {
+		return err
+	}
+	_, err := b.run(ctx, "reload")
+	return err
+}
+
 // browserAttachGap is the least time between two connects to the person's
 // Chrome: each can stop Chrome on a permission prompt.
 const browserAttachGap = 20 * time.Second
@@ -284,7 +357,7 @@ func (b *browserRuntime) bridgeReady() error {
 	if b.bridge.Connected() {
 		return nil
 	}
-	return fmt.Errorf("the SuperLeo Chrome extension is not connected: ask the person to load it in Chrome (Settings, Browser, My Chrome) and paste the code")
+	return fmt.Errorf("the SuperLeo Chrome extension is not connected: load %s as an unpacked extension in chrome://extensions (Settings → Browser → My Chrome), or switch to Separate browser", ChromeExtensionDir())
 }
 
 // ensureBridgeTab makes sure the session has a tab to work in. Through the
@@ -745,6 +818,19 @@ func browserSection(mode string) string {
 	case BrowserModeOwn:
 		return `
 - A real browser is yours (mcp_browser_agent_browser_*: open, snapshot for refs, click, fill/type, press, scroll, get_text, screenshot, back, tab_*). Use it when a page needs clicks, a form or scripts, or the person wants to watch; to read a public page, fetch_url is faster. The person sees it live and can take over.`
+	}
+	return ""
+}
+
+func externalBrowserSection(mode string) string {
+	switch mode {
+	case BrowserModeChrome:
+		return `
+- A real browser is yours through the "browser" MCP server (open, snapshot for refs, click, fill/type, press, scroll, get_text, screenshot, back, tab_*). Use it when a page needs a login, clicks, a form or scripts, or the person wants to watch. The person sees it live and can take over.
+- It is the person's own Chrome, signed in as them. Before anything that buys, sends, posts, deletes, or changes an account, stop and ask.`
+	case BrowserModeOwn:
+		return `
+- A real browser is yours through the "browser" MCP server (open, snapshot for refs, click, fill/type, press, scroll, get_text, screenshot, back, tab_*). Use it when a page needs clicks, a form or scripts, or the person wants to watch. The person sees it live and can take over.`
 	}
 	return ""
 }

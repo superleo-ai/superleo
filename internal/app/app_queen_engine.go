@@ -651,6 +651,10 @@ func (a *App) queenKitFor(engine string, s *backend.Settings) (*QueenKit, error)
 				}
 			}
 			kit.Servers[name] = own
+			browserRule := "mcp__" + name
+			if !slices.Contains(kit.Allowed, browserRule) {
+				kit.Allowed = append(kit.Allowed, browserRule)
+			}
 		}
 	}
 	return kit, nil

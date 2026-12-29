@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { translate } from "../lib/i18n";
-import { setBrowserMode, useBrowserStatus, useBrowserSwitching } from "../lib/browser";
+import { revealChromeExtension, setBrowserMode, useBrowserStatus, useBrowserSwitching } from "../lib/browser";
 import { Row, Seg, Toggle } from "./settings/kit";
 
 /** Copies a value and says so for a moment. */
@@ -68,9 +68,12 @@ export default function BrowserModeCard({ onChanged, lastMode }: { onChanged?: (
           {!bridge.connected && (
             <>
               <Row label="1. Load unpacked" mono sub={bridge.dir} testId="browser-bridge-dir">
+                <button type="button" className="st-btn" onClick={() => void revealChromeExtension().catch((e) => setErr(String(e)))}>
+                  {translate("Open folder")}
+                </button>
                 <CopyButton value={bridge.dir} label="Copy path" />
               </Row>
-              <Row label="2. Paste code" testId="browser-bridge-code">
+              <Row label="2. Paste code" sub={translate("Auto-paired once loaded; copy only if needed")} testId="browser-bridge-code">
                 <CopyButton value={bridge.code} label="Copy code" />
               </Row>
             </>

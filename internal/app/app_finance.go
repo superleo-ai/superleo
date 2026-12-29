@@ -20,14 +20,10 @@ const investWebURL = "https://invest.superleo.app/"
 // into SuperLeo's Finance view & iOS holdings contract transparently.
 
 func (a *App) financeHoldings() (any, error) {
-	switch backend.FinanceServerName() {
-	case backend.InvestServer:
+	if backend.FinanceServerName() == backend.InvestServer {
 		return a.investHoldings()
-	case backend.FinanceServer:
-		return a.mcpRead(backend.FinanceServer, "list_holdings", map[string]any{})
-	default:
-		return nil, &callError{http.StatusServiceUnavailable, "finance is not configured"}
 	}
+	return a.mcpRead(backend.FinanceServer, "list_holdings", map[string]any{})
 }
 
 func (a *App) investHoldings() (any, error) {

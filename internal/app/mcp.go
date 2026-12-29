@@ -35,7 +35,7 @@ const mcpPath = "/mcp"
 // mcpServerVersion is what a client sees in the initialize handshake. The app
 // itself carries no version string, so this tracks the tool surface: bump it
 // when a tool is added, removed, or changes shape.
-const mcpServerVersion = "0.7.0"
+const mcpServerVersion = "0.8.0"
 
 // nextRunsShown is how many upcoming times a create/validate answer names.
 //
@@ -141,6 +141,7 @@ func newMCPServer(app *App, version, caller, instructions string) *mcp.Server {
 	addSelfMCPTools(s, app, caller)
 	addAskMCPTools(s, app)
 	addHiveMCPTools(s, app, caller)
+	addDesktopMCPTools(s, app)
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name:  "superleo_schedule_create",
@@ -352,6 +353,8 @@ superleo_hive_task_cancel stops one order or delegation.
 superleo_machine_inspect and superleo_machine_act look after the machines
 (superleo_linked_agents names them: the entries with machine true; hive
 workers and relays are listed there too, and are not machines).
+superleo_desktop_* inspect and operate local desktop apps through the
+accessibility API when Mac apps control is enabled.
 superleo_approvals_pending lists what is waiting for the person; you cannot
 answer it, only tell them.`
 

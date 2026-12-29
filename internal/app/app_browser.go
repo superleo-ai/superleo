@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"os/exec"
+	"runtime"
 	"sync"
 	"time"
 
@@ -97,6 +99,48 @@ func (a *App) BrowserConnect() error {
 	svc := a.svc
 	a.mu.Unlock()
 	return svc.BrowserConnect(context.Background())
+}
+
+// BrowserNavigate opens rawURL in the active SuperLeo browser tab.
+func (a *App) BrowserNavigate(rawURL string) error {
+	a.mu.Lock()
+	svc := a.svc
+	a.mu.Unlock()
+	return svc.BrowserNavigate(context.Background(), rawURL)
+}
+
+// BrowserBack navigates back in the active SuperLeo browser tab.
+func (a *App) BrowserBack() error {
+	a.mu.Lock()
+	svc := a.svc
+	a.mu.Unlock()
+	return svc.BrowserBack(context.Background())
+}
+
+// BrowserReload reloads the active SuperLeo browser tab.
+func (a *App) BrowserReload() error {
+	a.mu.Lock()
+	svc := a.svc
+	a.mu.Unlock()
+	return svc.BrowserReload(context.Background())
+}
+
+// RevealChromeExtension unpacks SuperLeo's Chrome extension if needed and
+// opens its directory in the OS file manager so loading it in chrome://extensions
+// takes a single click.
+func (a *App) RevealChromeExtension() error {
+	if err := backend.InstallChromeExtension(); err != nil {
+		return err
+	}
+	dir := backend.ChromeExtensionDir()
+	switch runtime.GOOS {
+	case "darwin":
+		return exec.Command("open", dir).Start()
+	case "windows":
+		return exec.Command("explorer", dir).Start()
+	default:
+		return exec.Command("xdg-open", dir).Start()
+	}
 }
 
 // SetBrowserMode turns the browser on — in the person's own Chrome

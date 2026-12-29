@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { GlobeIcon, RotateCwIcon, XIcon } from "lucide-react";
+import { ArrowLeftIcon, GlobeIcon, RotateCwIcon, XIcon } from "lucide-react";
 import { EventsOn } from "../../wailsjs/runtime";
 import {
-  BrowserStream, closeBrowserPanel, connectBrowser, noteBrowserEvent, refreshBrowserStatus, setBrowserMode, settleBrowserTurn, useBrowserPanelOpen, useBrowserStream,
+  browserBack, browserReload, BrowserStream, closeBrowserPanel, connectBrowser, navigateBrowser, noteBrowserEvent, refreshBrowserStatus, setBrowserMode, settleBrowserTurn, useBrowserPanelOpen, useBrowserStream,
 } from "../lib/browser";
 import { PATHS } from "../lib/routes";
 import { useI18n } from "../lib/i18n";
@@ -222,7 +222,7 @@ function BrowserScreen({ s }: { s: BrowserStream }) {
           flush();
         }} />
       {s.frame ? <img ref={img} src={s.frame} alt="" draggable={false} /> : <div className="bw-blank"><GlobeIcon size={28} strokeWidth={1.4} /></div>}
-      {block.label === "Chrome not connected" ? <ConnectChrome /> : block.label && <span className={`bw-flag ${block.kind}`}>{t(block.label)}</span>}
+      {block.label === "Chrome not connected" ? <ConnectChrome /> : block.label === "Not connected" ? <StartOwnBrowser /> : block.label && <span className={`bw-flag ${block.kind}`}>{t(block.label)}</span>}
     </div>
   );
 }
@@ -243,10 +243,52 @@ function ConnectChrome() {
       setBusy(false);
     }
   };
+  const useOwn = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await setBrowserMode("own");
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="bw-flag off bw-connect" onPointerDown={(e) => e.stopPropagation()}>
-      <button className="cr-btn primary tiny" disabled={busy} onClick={go} data-testid="browser-connect">
-        {busy ? t("Connecting…") : t("Connect Chrome")}
+      <div className="bw-connect-row">
+        <button className="cr-btn primary tiny" disabled={busy} onClick={go} data-testid="browser-connect">
+          {busy ? t("Connecting…") : t("Connect Chrome")}
+        </button>
+        <button className="cr-btn tiny" disabled={busy} onClick={useOwn} data-testid="browser-switch-own">
+          {t("Use separate browser")}
+        </button>
+      </div>
+      {err && <code>{err}</code>}
+    </div>
+  );
+}
+
+/** Separate browser launches lazily; start it on demand if it is idle. */
+function StartOwnBrowser() {
+  const { t } = useI18n();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const go = async () => {
+    setBusy(true);
+    setErr("");
+    try {
+      await connectBrowser();
+    } catch (e) {
+      setErr(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="bw-flag off bw-connect" onPointerDown={(e) => e.stopPropagation()}>
+      <button className="cr-btn primary tiny" disabled={busy} onClick={go} data-testid="browser-start-own">
+        {busy ? t("Starting…") : t("Start browser")}
       </button>
       {err && <code>{err}</code>}
     </div>
@@ -264,21 +306,72 @@ export function BrowserPanel({ onClose }: { onClose: () => void }) {
   const ready = !s.switching && !!s.status?.enabled && !!s.status.ready && !s.status.error;
   const off = !s.switching && !!s.status && !s.status.enabled;
   const [err, setErr] = useState("");
+  const [urlDraft, setUrlDraft] = useState(s.url || "");
+  const [editingUrl, setEditingUrl] = useState(false);
+  const [navBusy, setNavBusy] = useState(false);
+  const autoConnected = useRef("");
   const turnOn = (mode: "chrome" | "own") => { setErr(""); setBrowserMode(mode).catch((e) => setErr(String(e instanceof Error ? e.message : e))); };
   const chrome = s.status?.mode === "chrome";
+  const own = s.status?.mode === "own";
+
+  useEffect(() => {
+    if (!editingUrl) setUrlDraft(s.url || "");
+  }, [s.url, editingUrl]);
 
   // In the person's own Chrome the session can end up in whichever tab was in
-  // front when it attached (the daemon re-attaches after a restart), and the
-  // panel would then show, and take keys into, the person's own page. Opening
-  // the panel first puts the session back in a tab of its own.
+  // front when it attached; in Separate browser mode agent-browser launches
+  // Chrome lazily on first command. Connecting once on panel open puts both
+  // modes straight into a live, ready tab.
   useEffect(() => {
-    if (chrome && ready) connectBrowser().catch((e) => setErr(String(e instanceof Error ? e.message : e)));
-  }, [chrome, ready]);
+    if (!ready) return;
+    if (chrome && autoConnected.current !== "chrome") {
+      autoConnected.current = "chrome";
+      connectBrowser().catch((e) => setErr(String(e instanceof Error ? e.message : e)));
+    } else if (own && (s.status?.connected === false || s.connected === false) && autoConnected.current !== "own") {
+      autoConnected.current = "own";
+      connectBrowser().catch((e) => setErr(String(e instanceof Error ? e.message : e)));
+    }
+  }, [chrome, own, ready, s.status?.connected, s.connected]);
 
-  // Escape closes the panel unless the page has the keys.
+  const submitUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const target = urlDraft.trim();
+    if (!target || navBusy) return;
+    setNavBusy(true);
+    setErr("");
+    try {
+      await navigateBrowser(target);
+      setEditingUrl(false);
+    } catch (ex) {
+      setErr(String(ex instanceof Error ? ex.message : ex));
+    } finally {
+      setNavBusy(false);
+    }
+  };
+
+  const runNav = async (fn: () => Promise<void>) => {
+    if (navBusy) return;
+    setNavBusy(true);
+    setErr("");
+    try {
+      await fn();
+    } catch (ex) {
+      setErr(String(ex instanceof Error ? ex.message : ex));
+    } finally {
+      setNavBusy(false);
+    }
+  };
+
+  // Escape closes the panel unless the page or address input has focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || (document.activeElement as HTMLElement | null)?.classList.contains("bw-screen")) return;
+      if (e.key !== "Escape") return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el?.classList.contains("bw-sink") || el?.classList.contains("bw-screen")) return;
+      if (el?.classList.contains("bw-url")) {
+        el.blur();
+        return;
+      }
       onClose();
     };
     window.addEventListener("keydown", onKey);
@@ -297,10 +390,28 @@ export function BrowserPanel({ onClose }: { onClose: () => void }) {
           )) : <span className="bw-tab on">{s.title || t("Browser")}</span>}
           <button className="cr-trace-x bw-x" onClick={onClose} aria-label={t("Close")}><XIcon size={16} /></button>
         </div>
-        <div className="bw-addr">
+        <form className="bw-addr" onSubmit={(e) => void submitUrl(e)}>
+          <button type="button" className="bw-nav-btn" disabled={!ready || navBusy} onClick={() => void runNav(browserBack)} aria-label={t("Back")} title={t("Back")}>
+            <ArrowLeftIcon size={14} />
+          </button>
+          <button type="button" className="bw-nav-btn" disabled={!ready || navBusy} onClick={() => void runNav(browserReload)} aria-label={t("Reload")} title={t("Reload")}>
+            <RotateCwIcon size={13} />
+          </button>
           <span className={`bw-dot ${dotOf(s)}`} />
-          <span className="bw-url" data-testid="browser-url">{s.url || "—"}</span>
-        </div>
+          <input
+            className="bw-url"
+            data-testid="browser-url"
+            value={urlDraft}
+            placeholder={ready ? t("Enter URL…") : "—"}
+            disabled={!ready}
+            onFocus={() => setEditingUrl(true)}
+            onBlur={() => setEditingUrl(false)}
+            onChange={(e) => setUrlDraft(e.target.value)}
+            spellCheck={false}
+            autoCapitalize="off"
+            autoCorrect="off"
+          />
+        </form>
         {ready || s.frame ? <BrowserScreen s={s} /> : (
           <div className="bw-screen bw-empty">
             <div className={`bw-state ${block.kind}`}>

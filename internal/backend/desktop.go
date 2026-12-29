@@ -28,7 +28,7 @@ import (
 
 // Desktop control: the person's own apps, operated for them.
 //
-// agent-desktop (lahfir, Apache-2.0) is a Rust CLI that reads an app's
+// agent-desktop (vercel-labs, Apache-2.0) is a Rust CLI that reads an app's
 // accessibility tree and acts on it: every element a snapshot lists has a ref,
 // and a click or a typed text goes to that element through the accessibility
 // API. It does that without moving the pointer, taking the focus or sending
@@ -42,22 +42,22 @@ import (
 // all (desktopBlocked), and quitting an app is not offered.
 
 // AgentDesktopVersion is the agent-desktop release SuperLeo runs.
-const AgentDesktopVersion = "1.0.1"
+const AgentDesktopVersion = "1.4.1"
 
 // agentDesktopAssets are the release archives by GOOS/GOARCH and their
 // SHA-256 from the release's checksums.txt. An archive that does not match is
 // discarded before anything in it is unpacked.
 var agentDesktopAssets = map[string][2]string{
-	"darwin/arm64":  {"agent-desktop-v1.0.1-aarch64-apple-darwin.tar.gz", "c80155f7dc4e1bd99e46492407d245a57f8f1016481bbb4d6ee468f4f827d64d"},
-	"darwin/amd64":  {"agent-desktop-v1.0.1-x86_64-apple-darwin.tar.gz", "4b7c453ba2dc69bf847c1aa5fae2e5389c0752178dd9f49ff3c48b44775c9b5f"},
-	"linux/arm64":   {"agent-desktop-v1.0.1-aarch64-unknown-linux-gnu.tar.gz", "da08ae5a365004813133455b260c293b79712dfe1699f792edd5a668fc87a5ba"},
-	"linux/amd64":   {"agent-desktop-v1.0.1-x86_64-unknown-linux-gnu.tar.gz", "56b5c66d797c4f8bceff01bbb74c4e288383e0f749225a1c65398fc3afae7513"},
-	"windows/arm64": {"agent-desktop-v1.0.1-aarch64-pc-windows-msvc.tar.gz", "2bff829d25ab9eccd936aee2782fd6c9361d647adb25928dfbba4c497d43cdfd"},
-	"windows/amd64": {"agent-desktop-v1.0.1-x86_64-pc-windows-msvc.tar.gz", "b5a382622470828250bd6938f9d5164115a9049d9181eff6d86944eebe631054"},
+	"darwin/arm64":  {"agent-desktop-v1.4.1-aarch64-apple-darwin.tar.gz", "2954c39e95c9091092f3a7422be3c996cb272022dcc4e1bbe4ebb2263f61c038"},
+	"darwin/amd64":  {"agent-desktop-v1.4.1-x86_64-apple-darwin.tar.gz", "d8d0b4705f353ac666c4ce775c72d2d196c16d63514aa75a36b6a903b9f77710"},
+	"linux/arm64":   {"agent-desktop-v1.4.1-aarch64-unknown-linux-gnu.tar.gz", "f249f9fe0ed4018eca51803b10d59a97daf9187c18c86d6b7d395b39f7dadc06"},
+	"linux/amd64":   {"agent-desktop-v1.4.1-x86_64-unknown-linux-gnu.tar.gz", "c23fe4e4bcc59dc3775482a623c73c7984c62b2f8dd0ffdec0a92e6bebff6605"},
+	"windows/arm64": {"agent-desktop-v1.4.1-aarch64-pc-windows-msvc.tar.gz", "7e8962f55c58cd52e21363bd3b45cf41073bdc53f80df59ce340a3d8c6e6c1b2"},
+	"windows/amd64": {"agent-desktop-v1.4.1-x86_64-pc-windows-msvc.tar.gz", "6eedf935ad62b73bd8fe2ce029d870694455f9a0b26bc5a548d4e0eebf8a0f7d"},
 }
 
 var agentDesktopURL = func(asset string) string {
-	return fmt.Sprintf("https://github.com/lahfir/agent-desktop/releases/download/v%s/%s", AgentDesktopVersion, asset)
+	return fmt.Sprintf("https://github.com/vercel-labs/agent-desktop/releases/download/v%s/%s", AgentDesktopVersion, asset)
 }
 
 // desktopControl is whether the person turned desktop control on.
@@ -536,9 +536,233 @@ func desktopAnswer(out []byte) any {
 	return string(out)
 }
 
+// DesktopCall runs one desktop_* operation through this service's agent-desktop
+// runtime, enforcing the exact same blocked-app list, snapshot ref tracking,
+// and quit-combo restrictions whether called by SuperLeo's own agent or over
+// /mcp (for example, by an external Queen engine such as Grok or Claude).
+func (s *Service) DesktopCall(ctx context.Context, op string, args map[string]any) (any, error) {
+	if s == nil || s.desktop == nil {
+		return nil, errors.New("desktop control is switched off in Settings (Mac apps)")
+	}
+	d := s.desktop
+	if !d.ready.Load() {
+		d.mu.Lock()
+		msg := d.err
+		d.mu.Unlock()
+		if msg != "" {
+			return nil, fmt.Errorf("desktop control failed to start: %s", msg)
+		}
+		return nil, errors.New("desktop control is still starting; try again in a moment")
+	}
+	if runtime.GOOS == "darwin" {
+		d.mu.Lock()
+		granted := d.access == "granted"
+		d.mu.Unlock()
+		if !granted {
+			d.checkAccess(ctx)
+			d.mu.Lock()
+			granted = d.access == "granted"
+			d.mu.Unlock()
+			if !granted {
+				return nil, errors.New("Accessibility permission is not granted for SuperLeo (open Settings -> Mac apps -> Grant access)")
+			}
+		}
+	}
+	return d.call(ctx, op, args)
+}
+
+func (d *desktopRuntime) refusedErr(app string) error {
+	return fmt.Errorf("%s is not desktop control's to read or operate: the person keeps it to themselves. Do it another way, or ask them.", app)
+}
+
+func (d *desktopRuntime) onRef(ctx context.Context, ref string, args ...string) (any, error) {
+	app, err := d.refApp(ref)
+	if err != nil {
+		return nil, err
+	}
+	if d.blockedName(app) {
+		return nil, d.refusedErr(app)
+	}
+	out, err := d.run(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	d.remember(app, out)
+	return desktopAnswer(out), nil
+}
+
+func (d *desktopRuntime) call(ctx context.Context, op string, a map[string]any) (any, error) {
+	if a == nil {
+		a = map[string]any{}
+	}
+	switch op {
+	case "windows":
+		args := []string{"list-windows"}
+		if app := argStr(a, "app"); app != "" {
+			if d.blockedName(app) {
+				return nil, d.refusedErr(app)
+			}
+			args = append(args, "--app", app)
+		}
+		out, err := d.run(ctx, args...)
+		if err != nil {
+			return nil, err
+		}
+		var env struct {
+			OK    bool             `json:"ok"`
+			Data  []map[string]any `json:"data"`
+			Error json.RawMessage  `json:"error"`
+		}
+		if json.Unmarshal(out, &env) != nil || !env.OK {
+			return desktopAnswer(out), nil
+		}
+		var list []map[string]any
+		for _, w := range env.Data {
+			name, _ := w["app_name"].(string)
+			if d.blockedName(name) {
+				continue
+			}
+			list = append(list, map[string]any{"app": name, "title": w["title"], "window_id": w["id"], "focused": w["is_focused"], "minimized": w["minimized"]})
+		}
+		return okData(map[string]any{"windows": list}), nil
+
+	case "snapshot":
+		app := argStr(a, "app")
+		if app == "" {
+			return nil, errors.New("app is required")
+		}
+		if d.blockedName(app) {
+			return nil, d.refusedErr(app)
+		}
+		args := []string{"snapshot", "--app", app, "-i", "--compact"}
+		if w := argStr(a, "window_id"); w != "" {
+			args = append(args, "--window-id", w)
+		}
+		if r := argStr(a, "root"); r != "" {
+			if _, err := d.refApp(r); err != nil {
+				return nil, err
+			}
+			args = append(args, "--root", r)
+		}
+		if argBool(a, "skeleton") {
+			args = append(args, "--skeleton")
+		}
+		out, err := d.run(ctx, args...)
+		if err != nil {
+			return nil, err
+		}
+		// The app it resolved to, which a bundle id or a partial name
+		// can hide from the check above.
+		if got := envelopeApp(out); got != "" && d.blockedName(got) {
+			return nil, d.refusedErr(got)
+		}
+		d.remember(app, out)
+		return desktopAnswer(out), nil
+
+	case "find":
+		app := argStr(a, "app")
+		if app == "" {
+			return nil, errors.New("app is required")
+		}
+		if d.blockedName(app) {
+			return nil, d.refusedErr(app)
+		}
+		args := []string{"find", "--app", app}
+		for _, k := range []string{"role", "name", "text"} {
+			if v := argStr(a, k); v != "" {
+				args = append(args, "--"+k, v)
+			}
+		}
+		if argBool(a, "exact") {
+			args = append(args, "--exact")
+		}
+		out, err := d.run(ctx, args...)
+		if err != nil {
+			return nil, err
+		}
+		if got := envelopeApp(out); got != "" && d.blockedName(got) {
+			return nil, d.refusedErr(got)
+		}
+		d.remember(app, out)
+		return desktopAnswer(out), nil
+
+	case "get":
+		args := []string{"get", argStr(a, "ref")}
+		if p := argStr(a, "property"); p != "" {
+			args = append(args, "--property", p)
+		}
+		return d.onRef(ctx, argStr(a, "ref"), args...)
+
+	case "click":
+		return d.onRef(ctx, argStr(a, "ref"), "click", argStr(a, "ref"))
+
+	case "type":
+		return d.onRef(ctx, argStr(a, "ref"), "type", argStr(a, "ref"), argStr(a, "text"))
+
+	case "set_value":
+		return d.onRef(ctx, argStr(a, "ref"), "set-value", argStr(a, "ref"), argStr(a, "value"))
+
+	case "select":
+		return d.onRef(ctx, argStr(a, "ref"), "select", argStr(a, "ref"), argStr(a, "value"))
+
+	case "toggle":
+		return d.onRef(ctx, argStr(a, "ref"), "toggle", argStr(a, "ref"))
+
+	case "scroll":
+		args := []string{"scroll", argStr(a, "ref")}
+		if v := argStr(a, "direction"); v != "" {
+			args = append(args, "--direction", v)
+		}
+		if n := argInt(a, "amount"); n > 0 {
+			args = append(args, "--amount", fmt.Sprint(n))
+		}
+		return d.onRef(ctx, argStr(a, "ref"), args...)
+
+	case "press":
+		app, combo := argStr(a, "app"), argStr(a, "combo")
+		if app == "" || combo == "" {
+			return nil, errors.New("app and combo are required")
+		}
+		if d.blockedName(app) {
+			return nil, d.refusedErr(app)
+		}
+		if isQuitCombo(combo) {
+			return nil, errors.New(combo + " quits or closes what the person has open; closing apps and windows is theirs to do.")
+		}
+		out, err := d.run(ctx, "press", combo, "--app", app)
+		if err != nil {
+			return nil, err
+		}
+		return desktopAnswer(out), nil
+
+	case "launch":
+		app := argStr(a, "app")
+		if app == "" {
+			return nil, errors.New("app is required")
+		}
+		if d.blockedName(app) {
+			return nil, d.refusedErr(app)
+		}
+		out, err := d.run(ctx, "launch", app)
+		if err != nil {
+			return nil, err
+		}
+		return desktopAnswer(out), nil
+
+	default:
+		return nil, fmt.Errorf("unknown desktop op %q", op)
+	}
+}
+
 func (s *Service) registerDesktopTools(d *desktopRuntime) {
-	add := func(name, desc string, params map[string]any, h func(context.Context, map[string]any) (any, error), meta agent.ToolMetadata) {
-		s.svc.AddToolWithMetadata(name, desc, params, h, meta)
+	add := func(name, op, desc string, params map[string]any, meta agent.ToolMetadata) {
+		s.svc.AddToolWithMetadata(name, desc, params, func(ctx context.Context, a map[string]any) (any, error) {
+			out, err := d.call(ctx, op, a)
+			if err != nil {
+				return errResult(err.Error()), nil
+			}
+			return out, nil
+		}, meta)
 		d.tools.Add(1)
 	}
 	read := agent.ToolMetadata{ReadOnly: true, ConcurrencySafe: true}
@@ -551,61 +775,13 @@ func (s *Service) registerDesktopTools(d *desktopRuntime) {
 		}
 		return o
 	}
-	refused := func(app string) map[string]any {
-		return errResult(fmt.Sprintf("%s is not desktop control's to read or operate: the person keeps it to themselves. Do it another way, or ask them.", app))
-	}
-	// onRef runs a command on a ref this service handed out.
-	onRef := func(ctx context.Context, ref string, args ...string) (any, error) {
-		app, err := d.refApp(ref)
-		if err != nil {
-			return errResult(err.Error()), nil
-		}
-		if d.blockedName(app) {
-			return refused(app), nil
-		}
-		out, err := d.run(ctx, args...)
-		if err != nil {
-			return errResult(err.Error()), nil
-		}
-		d.remember(app, out)
-		return desktopAnswer(out), nil
-	}
 
-	add("desktop_windows",
+	add("desktop_windows", "windows",
 		"List the open windows of the desktop apps on this machine (app, title, window id). Start here to find the app to work in.",
 		obj(map[string]any{"app": str("Only this app's windows (optional)")}),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			args := []string{"list-windows"}
-			if app := argStr(a, "app"); app != "" {
-				if d.blockedName(app) {
-					return refused(app), nil
-				}
-				args = append(args, "--app", app)
-			}
-			out, err := d.run(ctx, args...)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			var env struct {
-				OK    bool             `json:"ok"`
-				Data  []map[string]any `json:"data"`
-				Error json.RawMessage  `json:"error"`
-			}
-			if json.Unmarshal(out, &env) != nil || !env.OK {
-				return desktopAnswer(out), nil
-			}
-			var list []map[string]any
-			for _, w := range env.Data {
-				name, _ := w["app_name"].(string)
-				if d.blockedName(name) {
-					continue
-				}
-				list = append(list, map[string]any{"app": name, "title": w["title"], "window_id": w["id"], "focused": w["is_focused"], "minimized": w["minimized"]})
-			}
-			return okData(map[string]any{"windows": list}), nil
-		}, read)
+		read)
 
-	add("desktop_snapshot",
+	add("desktop_snapshot", "snapshot",
 		"Read a desktop app's window as its accessibility tree: every element you can act on has a ref like @s8f3k2p9:e5. Use the app name as desktop_windows shows it (a Chinese system names apps in Chinese). For a big app take skeleton first, then root on one region. Refs go stale when the window changes: snapshot again after acting to check what happened.",
 		obj(map[string]any{
 			"app":       str("App name, as desktop_windows shows it"),
@@ -613,41 +789,9 @@ func (s *Service) registerDesktopTools(d *desktopRuntime) {
 			"root":      str("Start from this ref instead of the window (optional)"),
 			"skeleton":  map[string]any{"type": "boolean", "description": "A shallow map with child counts on cut branches"},
 		}, "app"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			app := argStr(a, "app")
-			if app == "" {
-				return errResult("app is required"), nil
-			}
-			if d.blockedName(app) {
-				return refused(app), nil
-			}
-			args := []string{"snapshot", "--app", app, "-i", "--compact"}
-			if w := argStr(a, "window_id"); w != "" {
-				args = append(args, "--window-id", w)
-			}
-			if r := argStr(a, "root"); r != "" {
-				if _, err := d.refApp(r); err != nil {
-					return errResult(err.Error()), nil
-				}
-				args = append(args, "--root", r)
-			}
-			if argBool(a, "skeleton") {
-				args = append(args, "--skeleton")
-			}
-			out, err := d.run(ctx, args...)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			// The app it resolved to, which a bundle id or a partial name
-			// can hide from the check above.
-			if got := envelopeApp(out); got != "" && d.blockedName(got) {
-				return refused(got), nil
-			}
-			d.remember(app, out)
-			return desktopAnswer(out), nil
-		}, read)
+		read)
 
-	add("desktop_find",
+	add("desktop_find", "find",
 		"Find elements in a desktop app by role, name or text, when you know what you are looking for; returns refs like desktop_snapshot.",
 		obj(map[string]any{
 			"app":   str("App name"),
@@ -656,129 +800,52 @@ func (s *Service) registerDesktopTools(d *desktopRuntime) {
 			"text":  str("Text in its name, value, title or description (optional)"),
 			"exact": map[string]any{"type": "boolean", "description": "Match the name exactly"},
 		}, "app"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			app := argStr(a, "app")
-			if app == "" {
-				return errResult("app is required"), nil
-			}
-			if d.blockedName(app) {
-				return refused(app), nil
-			}
-			args := []string{"find", "--app", app}
-			for _, k := range []string{"role", "name", "text"} {
-				if v := argStr(a, k); v != "" {
-					args = append(args, "--"+k, v)
-				}
-			}
-			if argBool(a, "exact") {
-				args = append(args, "--exact")
-			}
-			out, err := d.run(ctx, args...)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			d.remember(app, out)
-			return desktopAnswer(out), nil
-		}, read)
+		read)
 
-	add("desktop_get",
+	add("desktop_get", "get",
 		"Read one element: text (what a person reads), value, title, role, states or bounds.",
 		obj(map[string]any{"ref": str("Ref from desktop_snapshot"), "property": str("text (default), value, title, role, states or bounds")}, "ref"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			args := []string{"get", argStr(a, "ref")}
-			if p := argStr(a, "property"); p != "" {
-				args = append(args, "--property", p)
-			}
-			return onRef(ctx, argStr(a, "ref"), args...)
-		}, read)
+		read)
 
-	add("desktop_click",
+	add("desktop_click", "click",
 		"Press an element (a button, a link, a menu item) through the accessibility API. The pointer does not move and the app does not come to the front.",
 		obj(map[string]any{"ref": str("Ref from desktop_snapshot")}, "ref"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			return onRef(ctx, argStr(a, "ref"), "click", argStr(a, "ref"))
-		}, act)
+		act)
 
-	add("desktop_type",
+	add("desktop_type", "type",
 		"Insert text into a text field or text area at its ref.",
 		obj(map[string]any{"ref": str("Ref of the text field"), "text": str("Text to insert")}, "ref", "text"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			return onRef(ctx, argStr(a, "ref"), "type", argStr(a, "ref"), argStr(a, "text"))
-		}, act)
+		act)
 
-	add("desktop_set_value",
+	add("desktop_set_value", "set_value",
 		"Replace an element's value outright (a text field's whole text, a slider's position).",
 		obj(map[string]any{"ref": str("Ref of the element"), "value": str("The new value")}, "ref", "value"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			return onRef(ctx, argStr(a, "ref"), "set-value", argStr(a, "ref"), argStr(a, "value"))
-		}, act)
+		act)
 
-	add("desktop_select",
+	add("desktop_select", "select",
 		"Choose an option in a list or a pop-up menu.",
 		obj(map[string]any{"ref": str("Ref of the list or pop-up"), "value": str("The option")}, "ref", "value"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			return onRef(ctx, argStr(a, "ref"), "select", argStr(a, "ref"), argStr(a, "value"))
-		}, act)
+		act)
 
-	add("desktop_toggle",
+	add("desktop_toggle", "toggle",
 		"Flip a checkbox or a switch. Read its state with desktop_get first: toggling twice undoes it.",
 		obj(map[string]any{"ref": str("Ref of the checkbox or switch")}, "ref"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			return onRef(ctx, argStr(a, "ref"), "toggle", argStr(a, "ref"))
-		}, act)
+		act)
 
-	add("desktop_scroll",
+	add("desktop_scroll", "scroll",
 		"Scroll an element (a list, a scroll area).",
 		obj(map[string]any{"ref": str("Ref of the element"), "direction": str("up, down (default), left or right"), "amount": map[string]any{"type": "integer", "description": "Scroll units, default 3"}}, "ref"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			args := []string{"scroll", argStr(a, "ref")}
-			if v := argStr(a, "direction"); v != "" {
-				args = append(args, "--direction", v)
-			}
-			if n := argInt(a, "amount"); n > 0 {
-				args = append(args, "--amount", fmt.Sprint(n))
-			}
-			return onRef(ctx, argStr(a, "ref"), args...)
-		}, act)
+		act)
 
-	add("desktop_press",
+	add("desktop_press", "press",
 		"Send a key combo to an app without bringing it forward: return, escape, tab, cmd+f, shift+tab… Combos that quit an app or close a window are refused.",
 		obj(map[string]any{"app": str("App name"), "combo": str("Key combo")}, "app", "combo"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			app, combo := argStr(a, "app"), argStr(a, "combo")
-			if app == "" || combo == "" {
-				return errResult("app and combo are required"), nil
-			}
-			if d.blockedName(app) {
-				return refused(app), nil
-			}
-			if isQuitCombo(combo) {
-				return errResult(combo + " quits or closes what the person has open; closing apps and windows is theirs to do."), nil
-			}
-			out, err := d.run(ctx, "press", combo, "--app", app)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			return desktopAnswer(out), nil
-		}, act)
+		act)
 
-	add("desktop_launch",
+	add("desktop_launch", "launch",
 		"Start a desktop app, or attach to it if it is running, without bringing it to the front.",
 		obj(map[string]any{"app": str("App name or bundle id, e.g. Calculator")}, "app"),
-		func(ctx context.Context, a map[string]any) (any, error) {
-			app := argStr(a, "app")
-			if app == "" {
-				return errResult("app is required"), nil
-			}
-			if d.blockedName(app) {
-				return refused(app), nil
-			}
-			out, err := d.run(ctx, "launch", app)
-			if err != nil {
-				return errResult(err.Error()), nil
-			}
-			return desktopAnswer(out), nil
-		}, act)
+		act)
 }
 
 func desktopSection(on bool) string {
@@ -787,4 +854,12 @@ func desktopSection(on bool) string {
 	}
 	return `
 - You can operate the desktop apps on this machine (desktop_*): desktop_windows to see what is open, desktop_snapshot for an app's elements and their refs, then desktop_click / desktop_type / desktop_select / desktop_toggle / desktop_scroll on a ref, and desktop_snapshot again to check. It works through the accessibility API: the person's pointer and focus stay theirs. Prefer an app's own tool or MCP when there is one. Before anything that sends, buys, deletes, or changes an account, stop and ask.`
+}
+
+func externalDesktopSection(on bool) string {
+	if !on {
+		return ""
+	}
+	return `
+- You can operate desktop apps on this machine through the "hive" MCP server (superleo_desktop_windows to see open windows, superleo_desktop_snapshot for elements and @refs, superleo_desktop_find, superleo_desktop_get, superleo_desktop_click, superleo_desktop_type, superleo_desktop_set_value, superleo_desktop_select, superleo_desktop_toggle, superleo_desktop_scroll, superleo_desktop_press, superleo_desktop_launch). Snapshot again after acting to check what happened. It works through the accessibility API: the person's pointer and focus stay theirs. Prefer an app's own tool or MCP when there is one. Before anything that sends, buys, deletes, or changes an account, stop and ask.`
 }

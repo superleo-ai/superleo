@@ -33,7 +33,13 @@ export function AskRemoteAgentAs(arg1:string,arg2:string,arg3:string):Promise<ba
 
 export function Attention():Promise<Array<app.AttentionItem>>;
 
+export function BrowserBack():Promise<void>;
+
 export function BrowserConnect():Promise<void>;
+
+export function BrowserNavigate(arg1:string):Promise<void>;
+
+export function BrowserReload():Promise<void>;
 
 export function BrowserStatus():Promise<backend.BrowserStatus>;
 
@@ -392,6 +398,8 @@ export function ResumeStandingAgent(arg1:string):Promise<void>;
 export function RetireOldNode():Promise<app.OldNodeInfo>;
 
 export function RevealChannelToken(arg1:string):Promise<string>;
+
+export function RevealChromeExtension():Promise<void>;
 
 export function RevokeIntegrationToken(arg1:string):Promise<void>;
 

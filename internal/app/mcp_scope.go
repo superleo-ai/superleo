@@ -56,6 +56,10 @@ var queenMCPTools = []string{
 	"superleo_schedule_delete", "superleo_schedule_run_now",
 	// approvals, read only, and the conversations
 	"superleo_approvals_pending", "superleo_conversations", "superleo_chat_history",
+	// desktop app control (respects desktop_control setting, accessibility permission, blocked apps & quit-combo ban)
+	"superleo_desktop_windows", "superleo_desktop_snapshot", "superleo_desktop_find", "superleo_desktop_get",
+	"superleo_desktop_click", "superleo_desktop_type", "superleo_desktop_set_value", "superleo_desktop_select",
+	"superleo_desktop_toggle", "superleo_desktop_scroll", "superleo_desktop_press", "superleo_desktop_launch",
 }
 
 // onlyTools is the queen server's enforcement: tools/list shows the allowed

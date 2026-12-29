@@ -3297,6 +3297,24 @@ export namespace backend {
 	        this.last = source["last"];
 	    }
 	}
+	export class ChatToolCall {
+	    tool: string;
+	    detail?: string;
+	    output?: string;
+	    failed?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ChatToolCall(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tool = source["tool"];
+	        this.detail = source["detail"];
+	        this.output = source["output"];
+	        this.failed = source["failed"];
+	    }
+	}
 	export class ChatTurn {
 	    role: string;
 	    content: string;
@@ -3308,6 +3326,9 @@ export namespace backend {
 	    engine?: string;
 	    cost_usd?: number;
 	    stand_in_for?: string;
+	    thinking?: string;
+	    thinking_ms?: number;
+	    tools?: ChatToolCall[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ChatTurn(source);
@@ -3325,7 +3346,28 @@ export namespace backend {
 	        this.engine = source["engine"];
 	        this.cost_usd = source["cost_usd"];
 	        this.stand_in_for = source["stand_in_for"];
+	        this.thinking = source["thinking"];
+	        this.thinking_ms = source["thinking_ms"];
+	        this.tools = this.convertValues(source["tools"], ChatToolCall);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class CodingTool {
 	    id: string;

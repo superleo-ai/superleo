@@ -1,5 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { BrowserConnect, BrowserStatus as fetchBrowserStatus, SetBrowserMode } from "../../wailsjs/go/app/App";
+import {
+  BrowserBack, BrowserConnect, BrowserNavigate, BrowserReload, BrowserStatus as fetchBrowserStatus, RevealChromeExtension, SetBrowserMode,
+} from "../../wailsjs/go/app/App";
 
 /**
  * The built-in browser, as every screen sees it: whether there is one, the
@@ -117,6 +119,34 @@ export const connectBrowser = async () => {
   } finally {
     void pollStatus();
   }
+};
+
+export const navigateBrowser = async (url: string) => {
+  try {
+    await BrowserNavigate(url);
+  } finally {
+    void pollStatus();
+  }
+};
+
+export const browserBack = async () => {
+  try {
+    await BrowserBack();
+  } finally {
+    void pollStatus();
+  }
+};
+
+export const browserReload = async () => {
+  try {
+    await BrowserReload();
+  } finally {
+    void pollStatus();
+  }
+};
+
+export const revealChromeExtension = async () => {
+  await RevealChromeExtension();
 };
 
 /**

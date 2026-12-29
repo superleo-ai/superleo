@@ -185,3 +185,22 @@ func TestAFailedBrowserCallSaysWhy(t *testing.T) {
 		t.Fatalf("error does not carry agent-browser's reason: %q", got)
 	}
 }
+
+func TestNormalizeBrowserURL(t *testing.T) {
+	cases := map[string]string{
+		"example.com":           "https://example.com",
+		"  github.com/vercel ":  "https://github.com/vercel",
+		"http://localhost:3000": "http://localhost:3000",
+		"https://x.com":         "https://x.com",
+		"about:blank":           "about:blank",
+	}
+	for in, want := range cases {
+		got, err := normalizeBrowserURL(in)
+		if err != nil || got != want {
+			t.Errorf("normalizeBrowserURL(%q) = (%q, %v), want (%q, nil)", in, got, err, want)
+		}
+	}
+	if _, err := normalizeBrowserURL("   "); err == nil {
+		t.Fatal("empty URL should fail")
+	}
+}

@@ -50,8 +50,20 @@ export function Attention() {
   return window['go']['app']['App']['Attention']();
 }
 
+export function BrowserBack() {
+  return window['go']['app']['App']['BrowserBack']();
+}
+
 export function BrowserConnect() {
   return window['go']['app']['App']['BrowserConnect']();
+}
+
+export function BrowserNavigate(arg1) {
+  return window['go']['app']['App']['BrowserNavigate'](arg1);
+}
+
+export function BrowserReload() {
+  return window['go']['app']['App']['BrowserReload']();
 }
 
 export function BrowserStatus() {
@@ -768,6 +780,10 @@ export function RetireOldNode() {
 
 export function RevealChannelToken(arg1) {
   return window['go']['app']['App']['RevealChannelToken'](arg1);
+}
+
+export function RevealChromeExtension() {
+  return window['go']['app']['App']['RevealChromeExtension']();
 }
 
 export function RevokeIntegrationToken(arg1) {

@@ -193,3 +193,23 @@ func TestAnEmptiedBlockListIsKept(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopCallEnforcesPolicies(t *testing.T) {
+	var nilSvc *Service
+	if _, err := nilSvc.DesktopCall(context.Background(), "windows", nil); err == nil {
+		t.Fatal("expected error on nil service")
+	}
+	d := &desktopRuntime{blocked: desktopBlockedDefault, snaps: map[string]string{}, access: "granted"}
+	d.ready.Store(true)
+	svc := &Service{desktop: d}
+
+	if _, err := svc.DesktopCall(context.Background(), "snapshot", map[string]any{"app": "1Password"}); err == nil || !strings.Contains(err.Error(), "keeps it to themselves") {
+		t.Fatalf("blocked app should be refused, got %v", err)
+	}
+	if _, err := svc.DesktopCall(context.Background(), "press", map[string]any{"app": "Calculator", "combo": "cmd+q"}); err == nil || !strings.Contains(err.Error(), "quits or closes") {
+		t.Fatalf("quit combo should be refused, got %v", err)
+	}
+	if _, err := svc.DesktopCall(context.Background(), "click", map[string]any{"ref": "@unknown:e1"}); err == nil || !strings.Contains(err.Error(), "no snapshot taken here") {
+		t.Fatalf("unknown ref should be refused, got %v", err)
+	}
+}
