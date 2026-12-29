@@ -97,9 +97,10 @@ func (a *App) Quotes(symbols []string) (map[string]any, error) {
 	if len(symbols) > backend.QuoteMaxSymbols {
 		return nil, &callError{400, fmt.Sprintf("at most %d symbols at once", backend.QuoteMaxSymbols)}
 	}
-	// Finance keeps the quotes when it is connected; SuperLeo's own service
-	// answers before that, and when finance cannot.
-	if backend.FinanceConfigured() {
+	// Legacy finance keeps its own quotes endpoint with 1M closes; when backed
+	// by invest.superleo.app, SuperLeo's own Yahoo quote service supplies the
+	// 1M sparkline closes and invest's lookup_quote fills any missing symbols.
+	if backend.FinanceServerName() == backend.FinanceServer {
 		if out, err := a.mcpRead(backend.FinanceServer, "quote", map[string]any{"symbols": symbols}); err == nil {
 			if m, ok := out.(map[string]any); ok && m["quotes"] != nil {
 				return m, nil
@@ -111,6 +112,18 @@ func (a *App) Quotes(symbols []string) (map[string]any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	qs, bad := a.quotes().Quotes(ctx, symbols)
+	if len(bad) > 0 && backend.IsInvestServer() {
+		missing := make([]string, 0, len(bad))
+		for sym := range bad {
+			missing = append(missing, sym)
+		}
+		if filled := a.investQuoteFallback(missing); len(filled) > 0 {
+			for sym, q := range filled {
+				qs = append(qs, q)
+				delete(bad, sym)
+			}
+		}
+	}
 	return map[string]any{"quotes": qs, "errors": bad}, nil
 }
 

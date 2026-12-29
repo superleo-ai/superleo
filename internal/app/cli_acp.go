@@ -608,6 +608,84 @@ func acpToolDetail(u acp.Update) string {
 	return detail
 }
 
+// acpCortexReadOnlyTools lists read-only CortexDB MCP tool names permitted
+// during read-only ACP runs (debates, code reviews). Write/mutation tools
+// (memory_save, knowledge_save, memory_update, memory_delete, call_write_tool,
+// recall_feedback, etc.) are intentionally excluded.
+var acpCortexReadOnlyTools = map[string]bool{
+	"knowledge_memory_recall":  true,
+	"memory_search":            true,
+	"memory_get":               true,
+	"memory_standing_rules":    true,
+	"knowledge_search":         true,
+	"knowledge_get":            true,
+	"graph_schema":             true,
+	"graph_statistics":         true,
+	"graph_cypher_query":       true,
+	"graph_property_values":    true,
+	"expand_graph":             true,
+	"ontology_list":            true,
+	"contract_needs_attention": true,
+	"codex_activity":           true,
+	"sparql_query":             true,
+	"search_memory":            true,
+	"recall_memory":            true,
+	"get_memory":               true,
+	"search_knowledge":         true,
+	"get_knowledge":            true,
+	"vector_search":            true,
+	"hybrid_search":            true,
+	"list_memories":            true,
+	"list_knowledge":           true,
+}
+
+// acpCortexServerOnlyReadTools are generic names that are only considered
+// read-only when explicitly addressed to a CortexDB MCP server.
+var acpCortexServerOnlyReadTools = map[string]bool{
+	"call_read_tool": true,
+	"find_tools":     true,
+}
+
+func isCortexServerName(server string) bool {
+	return strings.Contains(strings.ToLower(strings.TrimSpace(server)), "cortexdb")
+}
+
+// acpCortexReadOnlyAllowed reports whether tc invokes an explicitly allowlisted
+// read-only CortexDB MCP tool (direct mcp__<server>__<tool>, call_mcp_tool,
+// Grok's use_tool, or bare CortexDB read tool name).
+func acpCortexReadOnlyAllowed(tc acp.Update) bool {
+	name := strings.TrimSpace(tc.ToolName())
+	lowerName := strings.ToLower(name)
+	if rest, ok := strings.CutPrefix(lowerName, "mcp__"); ok {
+		if server, tool, ok := strings.Cut(rest, "__"); ok && isCortexServerName(server) {
+			return acpCortexReadOnlyTools[tool] || acpCortexServerOnlyReadTools[tool]
+		}
+		return false
+	}
+	if acpCortexReadOnlyTools[lowerName] {
+		return true
+	}
+	in := tc.ToolInput()
+	if len(in) == 0 {
+		return false
+	}
+	if server := firstStringField(in, "ServerName", "serverName", "server_name", "server"); server != "" {
+		if !isCortexServerName(server) {
+			return false
+		}
+		tool := strings.ToLower(firstStringField(in, "ToolName", "toolName", "tool_name", "tool"))
+		return acpCortexReadOnlyTools[tool] || acpCortexServerOnlyReadTools[tool]
+	}
+	if tn := firstStringField(in, "tool_name", "toolName"); tn != "" {
+		tn = strings.ToLower(strings.TrimPrefix(tn, "mcp__"))
+		if server, tool, ok := strings.Cut(tn, "__"); ok && isCortexServerName(server) {
+			return acpCortexReadOnlyTools[tool] || acpCortexServerOnlyReadTools[tool]
+		}
+		return acpCortexReadOnlyTools[tn]
+	}
+	return false
+}
+
 // acpReadOnlyAllowed reports whether an ACP permission request is purely read-only.
 func acpReadOnlyAllowed(tc acp.Update) bool {
 	if ro, ok := tc.ReadOnlyMeta(); ok && ro {
@@ -623,7 +701,7 @@ func acpReadOnlyAllowed(tc acp.Update) bool {
 	case "read_file", "view_file", "grep_search", "find_by_name", "list_dir", "ls", "read", "glob", "grep", "search_tool":
 		return true
 	}
-	return false
+	return acpCortexReadOnlyAllowed(tc)
 }
 
 var acpEnvVarRe = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)

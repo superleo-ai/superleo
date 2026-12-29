@@ -59,8 +59,8 @@ type ChatTurn struct {
 	StandInFor string `json:"stand_in_for,omitempty"`
 	// Thinking is the model or engine's persisted reasoning trace for this turn,
 	// and ThinkingMs is how long it spent thinking before answering.
-	Thinking   string         `json:"thinking,omitempty"`
-	ThinkingMs int64          `json:"thinking_ms,omitempty"`
+	Thinking   string `json:"thinking,omitempty"`
+	ThinkingMs int64  `json:"thinking_ms,omitempty"`
 	// Tools holds the persisted tool calls (name, args detail, output, failure)
 	// so reopened conversations keep expandable tool traces alongside the answer.
 	Tools []ChatToolCall `json:"tools,omitempty"`

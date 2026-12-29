@@ -26,7 +26,10 @@ var FeatureNames = []string{FeatureBrowser, FeatureDesktop, FeatureCoding, Featu
 
 // featureServers are the MCP servers a feature brings; off, they are not
 // mounted (resolveMCPConfig) and the app's own calls to them are refused.
-var featureServers = map[string]string{FeatureWellbeing: VitaServer, FeatureFinance: FinanceServer}
+var featureServers = map[string][]string{
+	FeatureWellbeing: {VitaServer},
+	FeatureFinance:   {InvestServer, FinanceServer},
+}
 
 // FeatureOn reports whether one feature is on under these settings, the
 // environment's overrides included.
@@ -102,9 +105,11 @@ func init() { applyFeatures(&Settings{}) }
 
 func applyFeatures(s *Settings) {
 	m := map[string]bool{}
-	for f, server := range featureServers {
+	for f, servers := range featureServers {
 		if !s.FeatureOn(f) {
-			m[server] = true
+			for _, server := range servers {
+				m[server] = true
+			}
 		}
 	}
 	serversOff.Store(&m)

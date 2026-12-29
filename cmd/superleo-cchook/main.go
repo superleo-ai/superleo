@@ -57,7 +57,7 @@ var events = map[string]bool{"UserPromptSubmit": true, "PreToolUse": true, "Post
 var cliEvents = map[string]string{
 	"SessionStart": "SessionStart", "SessionEnd": "SessionEnd", "UserPromptSubmit": "UserPromptSubmit",
 	"PreInvocation": "UserPromptSubmit",
-	"PreToolUse": "PreToolUse", "PostToolUse": "PostToolUse", "PermissionRequest": "PermissionRequest",
+	"PreToolUse":    "PreToolUse", "PostToolUse": "PostToolUse", "PermissionRequest": "PermissionRequest",
 	"Stop": "Stop", "Interrupt": "Stop",
 }
 

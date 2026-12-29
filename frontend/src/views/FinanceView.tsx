@@ -20,7 +20,16 @@ import "./finance.css";
 export type Money = { amount: number; currency?: string };
 export interface Plan {
   active?: boolean; amount?: Money; day?: number; doneThisMonth?: boolean; investedThisMonth?: Money;
-  nextTime?: string; streakMonths?: number; time?: string;
+  nextTime?: string; streakMonths?: number; time?: string; label?: string; trigger?: string;
+}
+interface NetWorth {
+  total_assets_cny?: number; holdings_value_cny?: number; investable_cash_cny?: number;
+  reserve_cash_cny?: number; total_cash_cny?: number; net_worth_cny?: number;
+}
+interface CashBalance { currency: string; amount: number; value_cny?: number }
+interface HoldingsResponse {
+  source?: string; sourceUrl?: string; items?: Holding[];
+  netWorth?: NetWorth; cashBalances?: CashBalance[]; disciplineAlerts?: string[];
 }
 export interface Position {
   avgCost?: Money; costBasis?: Money; marketValue?: Money; realizedPnl?: Money; unrealizedPnl?: Money;
@@ -94,6 +103,7 @@ export default function FinanceView() {
   const loc = language === "en" ? undefined : language;
 
   const [items, setItems] = useState<Holding[] | null>(null);
+  const [meta, setMeta] = useState<Omit<HoldingsResponse, "items">>({});
   const [err, setErr] = useState("");
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
   const [news, setNews] = useState<Article[]>([]);
@@ -104,9 +114,11 @@ export default function FinanceView() {
   const load = useCallback(async () => {
     setBusy(true);
     try {
-      const r = (await NotedHoldings()) as { items?: Holding[] };
+      const r = (await NotedHoldings()) as HoldingsResponse;
       const list = (r?.items ?? []).filter((h) => !h.archived);
-      setItems(list); setErr("");
+      setItems(list);
+      setMeta({ source: r?.source, sourceUrl: r?.sourceUrl, netWorth: r?.netWorth, cashBalances: r?.cashBalances, disciplineAlerts: r?.disciplineAlerts });
+      setErr("");
       const syms = [...new Set(list.filter((h) => (h.position?.shares ?? 0) > 0).map(quoteKey))].slice(0, 20);
       Quotes(syms).then((qr) => {
         const m: Record<string, Quote> = {};
@@ -143,6 +155,11 @@ export default function FinanceView() {
     <header className="wb-head">
       <h1>{t("Finance")}</h1>
       <div className="wb-meta">
+        {meta.source === "invest" && (
+          <button className="wb-chip" style={{ cursor: "pointer", border: 0 }} onClick={() => openExternal(meta.sourceUrl || "https://invest.superleo.app/")}>
+            智投管家 Pro <ExternalLink size={11} style={{ marginLeft: 3, verticalAlign: -1 }} />
+          </button>
+        )}
         {asOf && <span className="wb-chip">{t("As of")} {new Date(asOf).toLocaleString(loc, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}</span>}
         {items && <span className="wb-chip ghost">{t("{n} holdings", { n: held.length })}</span>}
       </div>
@@ -185,6 +202,9 @@ export default function FinanceView() {
 
       <div className="fin-sums">
         {totals.map((s) => <SummaryCard key={s.currency} s={s} {...p} />)}
+        {meta.netWorth && (meta.netWorth.total_assets_cny ?? 0) > 0 && (
+          <NetWorthCard nw={meta.netWorth} cash={meta.cashBalances ?? []} {...p} />
+        )}
       </div>
 
       <div className="wb-cols">
@@ -193,6 +213,7 @@ export default function FinanceView() {
         </div>
         <div className="wb-col side">
           {selected && <Detail key={selected.id} h={selected} q={quotes[quoteKey(selected)]} onClose={() => setSel(null)} {...p} />}
+          {(meta.disciplineAlerts?.length ?? 0) > 0 && <AlertsCard alerts={meta.disciplineAlerts!} />}
           {plans.length > 0 && <PlansCard plans={plans} onSel={setSel} {...p} />}
           <NewsCard news={news} topics={topics} {...p} />
         </div>
@@ -256,6 +277,48 @@ function SummaryCard({ s, t, loc }: { s: Totals } & P) {
         <Fig label={t("Today")} value={sMoney(s.day, c, loc)} sub={sPct(dayF)} cls={`t-${tone(s.day)}`} />
         <Fig label={t("Realized")} value={sMoney(s.real, c, loc)} cls={`t-${tone(s.real)}`} />
       </div>
+    </Card>
+  );
+}
+
+function NetWorthCard({ nw, cash, loc }: { nw: NetWorth; cash: CashBalance[] } & P) {
+  const total = nw.net_worth_cny ?? nw.total_assets_cny ?? 0;
+  const holdings = nw.holdings_value_cny ?? 0;
+  const investCash = nw.investable_cash_cny ?? 0;
+  const reserve = nw.reserve_cash_cny ?? 0;
+  return (
+    <Card className="fin-sum" title={<span className="fin-cur">CNY · 总览</span>} aside={<Pill tone="muted">净资产</Pill>}>
+      <div className="fin-sum-top">
+        <div className="fin-fig">
+          <span className="wb-k">总资产</span>
+          <Big value={money(total, "CNY", loc)} size="m" />
+        </div>
+      </div>
+      {cash.length > 0 && (
+        <ul className="fin-alloc-legend">
+          {cash.map((b) => (
+            <li key={b.currency}>{b.currency}<em>{money(b.amount, b.currency, loc)}</em></li>
+          ))}
+        </ul>
+      )}
+      <div className="fin-figs">
+        <Fig label="持仓市值" value={money(holdings, "CNY", loc)} />
+        <Fig label="可投现金" value={money(investCash, "CNY", loc)} />
+        <Fig label="备用金" value={money(reserve, "CNY", loc)} />
+        <Fig label="总现金" value={money(nw.total_cash_cny ?? investCash + reserve, "CNY", loc)} />
+      </div>
+    </Card>
+  );
+}
+
+function AlertsCard({ alerts }: { alerts: string[] }) {
+  return (
+    <Card title="交易纪律提醒" aside={<Pill tone="fair">{alerts.length}</Pill>}>
+      <ul className="fin-topics">
+        {alerts.map((msg, i) => (
+          <li key={i}><p className="fin-topic-sum" style={{ WebkitLineClamp: 4 }}>{msg}</p></li>
+        ))}
+      </ul>
     </Card>
   );
 }
@@ -428,8 +491,8 @@ function PlansCard({ plans, onSel, t, loc }: { plans: Holding[]; onSel: (id: str
             <li key={h.id}>
               <button onClick={() => onSel(h.id)}>
                 <span className={`wb-ico ${pl.doneThisMonth ? "t-good" : "t-fair"}`}>{pl.doneThisMonth ? <Check size={15} /> : <CalendarClock size={15} />}</span>
-                <span className="fin-plan-name"><b>{h.name}</b><em>{h.symbol} · {t("Day {n}", { n: pl.day ?? 0 })}{pl.time ? ` ${pl.time}` : ""}</em></span>
-                <span className="fin-plan-n"><b>{money(amt(pl.amount), c, loc)}</b><em>{pl.doneThisMonth ? t("Done this month") : pl.nextTime ? new Date(pl.nextTime).toLocaleDateString(loc, { month: "short", day: "numeric" }) : ""}</em></span>
+                <span className="fin-plan-name"><b>{h.name}</b><em>{h.symbol} · {pl.day ? `${t("Day {n}", { n: pl.day })}${pl.time ? ` ${pl.time}` : ""}` : (pl.trigger || pl.label || "计划")}</em></span>
+                <span className="fin-plan-n"><b>{money(amt(pl.amount), c, loc)}</b><em>{pl.doneThisMonth ? t("Done this month") : pl.label ? pl.label : pl.nextTime ? new Date(pl.nextTime).toLocaleDateString(loc, { month: "short", day: "numeric" }) : ""}</em></span>
               </button>
             </li>
           );

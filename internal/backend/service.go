@@ -1575,7 +1575,9 @@ const singleUserID = "owner"
 // them, and a worker that has to search for them finds the wrong ones.
 func eagerTools(s *Settings, browser bool) []string {
 	out := append([]string{}, eagerNotedTools...)
-	if FinanceConfigured() {
+	if IsInvestServer() {
+		out = append(out, eagerInvestTools...)
+	} else if FinanceConfigured() {
 		out = append(out, eagerFinanceTools...)
 	}
 	if browser {
@@ -1605,7 +1607,15 @@ var eagerNotedTools = []string{
 	"mcp_noted_create_note",
 }
 
-// eagerFinanceTools are finance's everyday tools: the portfolio, a quote,
+// eagerInvestTools are 智投管家 Pro's everyday tools offered up front.
+var eagerInvestTools = []string{
+	"mcp_invest_get_portfolio", "mcp_invest_get_daily_summary", "mcp_invest_get_advisor_brief",
+	"mcp_invest_lookup_quote", "mcp_invest_get_asset_detail", "mcp_invest_get_macro_context",
+	"mcp_invest_get_accounts", "mcp_invest_get_discipline", "mcp_invest_add_transaction",
+	"mcp_invest_get_unified_context",
+}
+
+// eagerFinanceTools are legacy finance's everyday tools: the portfolio, a quote,
 // the news and recording a trade.
 var eagerFinanceTools = []string{
 	"mcp_finance_list_holdings", "mcp_finance_portfolio_summary", "mcp_finance_quote", "mcp_finance_topics",

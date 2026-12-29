@@ -389,6 +389,80 @@ func TestACPQueenToolAllowed(t *testing.T) {
 	}
 }
 
+func TestACPReadOnlyAllowsCortexDBReadTools(t *testing.T) {
+	cases := []struct {
+		name string
+		tc   acp.Update
+		want bool
+	}{
+		{
+			name: "agy call_mcp_tool cortexdb knowledge_memory_recall",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "cortexdb_cortexdb", "ToolName": "knowledge_memory_recall"}},
+			want: true,
+		},
+		{
+			name: "agy call_mcp_tool cortexdb graph_cypher_query",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "cortexdb", "ToolName": "graph_cypher_query"}},
+			want: true,
+		},
+		{
+			name: "agy call_mcp_tool cortexdb call_read_tool",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "cortexdb_cortexdb", "ToolName": "call_read_tool"}},
+			want: true,
+		},
+		{
+			name: "grok use_tool cortexdb memory_search",
+			tc:   acp.Update{Name: "use_tool", RawInput: map[string]any{"tool_name": "cortexdb_cortexdb__memory_search"}},
+			want: true,
+		},
+		{
+			name: "direct mcp tool name",
+			tc:   acp.Update{Name: "mcp__plugin_cortexdb_cortexdb__graph_schema"},
+			want: true,
+		},
+		{
+			name: "bare cortexdb recall tool",
+			tc:   acp.Update{Name: "knowledge_memory_recall"},
+			want: true,
+		},
+		{
+			name: "cortexdb memory_save denied",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "cortexdb_cortexdb", "ToolName": "memory_save"}},
+			want: false,
+		},
+		{
+			name: "cortexdb call_write_tool denied",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "cortexdb_cortexdb", "ToolName": "call_write_tool"}},
+			want: false,
+		},
+		{
+			name: "grok use_tool cortexdb knowledge_save denied",
+			tc:   acp.Update{Name: "use_tool", RawInput: map[string]any{"tool_name": "cortexdb__knowledge_save"}},
+			want: false,
+		},
+		{
+			name: "non-cortexdb server call_read_tool denied",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "github", "ToolName": "call_read_tool"}},
+			want: false,
+		},
+		{
+			name: "non-cortexdb server denied",
+			tc:   acp.Update{Name: "call_mcp_tool", RawInput: map[string]any{"ServerName": "noted", "ToolName": "create_note"}},
+			want: false,
+		},
+		{
+			name: "write kind always denied even for cortexdb name",
+			tc:   acp.Update{Kind: "write", Name: "knowledge_memory_recall"},
+			want: false,
+		},
+	}
+	for _, tc := range cases {
+		if got := acpReadOnlyAllowed(tc.tc); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestAgyACPQueenAutoApprovesAllowedHiveMCP(t *testing.T) {
 	a, dir := newMockACPApp(t)
 	kit := &QueenKit{
