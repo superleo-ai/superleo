@@ -242,3 +242,14 @@ func TestCodingPinExternalProject(t *testing.T) {
 		t.Fatalf("expected unpinned outside dir to be rejected by codingDir")
 	}
 }
+
+func TestParseLsofListenPorts(t *testing.T) {
+	raw := "p1234\nn127.0.0.1:5173\nn[::1]:5173\nn*:3000\nn127.0.0.1:43119\np5678\nn*:8080 (LISTEN)\n"
+	got := parseLsofListenPorts(raw)
+	if len(got["1234"]) != 2 || got["1234"][0] != 5173 || got["1234"][1] != 3000 {
+		t.Fatalf("pid 1234 ports = %v, want [5173 3000]", got["1234"])
+	}
+	if len(got["5678"]) != 1 || got["5678"][0] != 8080 {
+		t.Fatalf("pid 5678 ports = %v, want [8080]", got["5678"])
+	}
+}

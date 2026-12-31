@@ -9,6 +9,8 @@ import {
   PlusIcon,
   RefreshCwIcon,
   Rows2Icon,
+  SendIcon,
+  Trash2Icon,
   Undo2Icon,
   XIcon,
 } from "lucide-react";
@@ -26,6 +28,29 @@ import {
 
 type DiffScope = "working" | "staged" | "thread";
 type DiffLayout = "unified" | "split";
+
+export interface DiffReviewComment {
+  id: string;
+  file: string;
+  line?: number;
+  code: string;
+  text: string;
+}
+
+export function formatReviewBatch(comments: DiffReviewComment[]): string {
+  const header =
+    comments.length === 1
+      ? "Please address this review comment:"
+      : `Please address these ${comments.length} review comments:`;
+  const body = comments
+    .map((c, i) => {
+      const loc = c.line ? `\`${c.file}:L${c.line}\`` : `\`${c.file}\``;
+      const code = c.code.trim() ? ` (\`${c.code.trim().slice(0, 72)}\`)` : "";
+      return `${i + 1}. ${loc}${code}\n   ${c.text.trim()}`;
+    })
+    .join("\n\n");
+  return `${header}\n\n${body}`;
+}
 
 export function DiffInspector({
   cwd,
@@ -51,6 +76,11 @@ export function DiffInspector({
   const [err, setErr] = useState("");
   const [confirmRevert, setConfirmRevert] = useState<string>("");
   const [copiedPath, setCopiedPath] = useState<string>("");
+  const [comments, setComments] = useState<DiffReviewComment[]>([]);
+  const [activeDraft, setActiveDraft] = useState<{ key: string; file: string; line?: number; code: string } | null>(
+    null,
+  );
+  const [draftText, setDraftText] = useState("");
 
   const loadDiff = useCallback(async () => {
     if (!cwd) return;
@@ -124,6 +154,34 @@ export function DiffInspector({
       setCopiedPath(key);
       window.setTimeout(() => setCopiedPath((c) => (c === key ? "" : c)), 1400);
     });
+  };
+
+  const openLineComment = (key: string, filePath: string, lineNum?: number, code?: string) => {
+    setActiveDraft({ key, file: filePath, line: lineNum, code: code ?? "" });
+    setDraftText("");
+  };
+
+  const addDraftComment = () => {
+    if (!activeDraft || !draftText.trim()) return;
+    setComments((prev) => [
+      ...prev,
+      {
+        id: `rc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        file: activeDraft.file,
+        line: activeDraft.line,
+        code: activeDraft.code,
+        text: draftText.trim(),
+      },
+    ]);
+    setActiveDraft(null);
+    setDraftText("");
+  };
+
+  const sendReviewBatch = () => {
+    if (comments.length === 0) return;
+    onCommentToAgent(formatReviewBatch(comments));
+    setComments([]);
+    toast.success(t("Sent {n} review comments to agent", { n: comments.length }));
   };
 
   const commentLine = (filePath: string, lineNum?: number, code?: string) => {
@@ -364,23 +422,93 @@ export function DiffInspector({
 
               {layout === "unified" ? (
                 <div className="cd-dlines">
-                  {sec.lines.map((l, idx) => (
-                    <div
-                      key={idx}
-                      className={`cd-dl ${l.kind}`}
-                      onClick={() => {
-                        if (l.kind === "add" || l.kind === "del" || l.kind === "ctx") {
-                          commentLine(sec.path, l.newLine ?? l.oldLine, l.text);
-                        }
-                      }}
-                      title={l.kind === "add" || l.kind === "del" ? t("Click to reference this line in prompt") : undefined}
-                    >
-                      <span className="cd-dn">{l.oldLine ?? ""}</span>
-                      <span className="cd-dn">{l.newLine ?? ""}</span>
-                      <span className="cd-ds">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
-                      <span className="cd-dt">{l.text}</span>
-                    </div>
-                  ))}
+                  {sec.lines.map((l, idx) => {
+                    const lineNum = l.newLine ?? l.oldLine;
+                    const rowKey = `${sec.path}:${idx}`;
+                    const lineComments = comments.filter(
+                      (c) => c.file === sec.path && c.line === lineNum && (l.kind === "add" || l.kind === "del" || l.kind === "ctx"),
+                    );
+                    const isDrafting = activeDraft?.key === rowKey;
+                    return (
+                      <React.Fragment key={idx}>
+                        <div
+                          className={`cd-dl ${l.kind}${isDrafting ? " drafting" : ""}`}
+                          onClick={() => {
+                            if (l.kind === "add" || l.kind === "del" || l.kind === "ctx") {
+                              openLineComment(rowKey, sec.path, lineNum, l.text);
+                            }
+                          }}
+                          title={
+                            l.kind === "add" || l.kind === "del" || l.kind === "ctx"
+                              ? t("Click to add a review comment on this line")
+                              : undefined
+                          }
+                        >
+                          <span className="cd-dn">{l.oldLine ?? ""}</span>
+                          <span className="cd-dn">{l.newLine ?? ""}</span>
+                          <span className="cd-ds">{l.kind === "add" ? "+" : l.kind === "del" ? "−" : " "}</span>
+                          <span className="cd-dt">{l.text}</span>
+                        </div>
+                        {lineComments.map((c) => (
+                          <div key={c.id} className="cd-rc-chip" data-testid="diff-review-comment">
+                            <span className="cd-rc-loc">L{c.line}</span>
+                            <span className="cd-rc-txt">{c.text}</span>
+                            <button
+                              type="button"
+                              className="cd-df-op"
+                              aria-label={t("Remove comment")}
+                              onClick={() => setComments((prev) => prev.filter((x) => x.id !== c.id))}
+                            >
+                              <Trash2Icon size={11} />
+                            </button>
+                          </div>
+                        ))}
+                        {isDrafting && (
+                          <div className="cd-rc-box" data-testid="diff-review-box">
+                            <textarea
+                              autoFocus
+                              rows={2}
+                              value={draftText}
+                              onChange={(e) => setDraftText(e.target.value)}
+                              placeholder={t("Leave a review comment for L{n}… (⌘Enter to add)", { n: lineNum ?? 0 })}
+                              onKeyDown={(e) => {
+                                if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
+                                  e.preventDefault();
+                                  addDraftComment();
+                                } else if (e.key === "Escape") {
+                                  setActiveDraft(null);
+                                }
+                              }}
+                            />
+                            <div className="cd-rc-acts">
+                              <button
+                                type="button"
+                                className="cd-mini-btn"
+                                onClick={() => {
+                                  commentLine(sec.path, lineNum, l.text);
+                                  setActiveDraft(null);
+                                }}
+                              >
+                                {t("Insert ref")}
+                              </button>
+                              <div style={{ flex: 1 }} />
+                              <button type="button" className="cd-mini-btn" onClick={() => setActiveDraft(null)}>
+                                {t("Cancel")}
+                              </button>
+                              <button
+                                type="button"
+                                className="cd-mini-btn primary"
+                                disabled={!draftText.trim()}
+                                onClick={addDraftComment}
+                              >
+                                {t("Add comment")}
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </React.Fragment>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="cd-dsplit">
@@ -414,6 +542,19 @@ export function DiffInspector({
           );
         })}
       </div>
+
+      {comments.length > 0 && (
+        <div className="cd-rc-bar" data-testid="diff-review-bar">
+          <span>{t("{n} review comments", { n: comments.length })}</span>
+          <button type="button" className="cd-mini-btn" onClick={() => setComments([])}>
+            {t("Clear")}
+          </button>
+          <button type="button" className="cd-mini-btn primary" onClick={sendReviewBatch}>
+            <SendIcon size={11} />
+            {t("Send to agent")}
+          </button>
+        </div>
+      )}
     </aside>
   );
 }

@@ -43,6 +43,7 @@ import { CommandPalette } from "./coding/CommandPalette";
 import { DiffInspector } from "./coding/DiffInspector";
 import { NewThreadView } from "./coding/NewThreadView";
 import { ProjectSidebar } from "./coding/ProjectSidebar";
+import { RaceCompareView, RaceSession } from "./coding/RaceCompare";
 import { TerminalDrawer } from "./coding/TerminalDrawer";
 import {
   CLIRunEv,
@@ -102,6 +103,7 @@ export default function AgentsView() {
   });
   const [termOpen, setTermOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [activeRace, setActiveRace] = useState<RaceSession | null>(null);
   const [commitTrigger, setCommitTrigger] = useState(0);
   const [gitSnap, setGitSnap] = useState<CodingGitSnapshotItem | null>(null);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -549,6 +551,18 @@ export default function AgentsView() {
                 setSelected("");
               }}
             />
+          ) : selected.startsWith("race:") && activeRace && selected === `race:${activeRace.id}` ? (
+            <RaceCompareView
+              race={activeRace}
+              runs={runs}
+              onOpenThread={(tid) => setSelected(tid)}
+              onDone={() => {
+                setActiveRace(null);
+                setSelected("");
+                refreshProjects();
+                void load();
+              }}
+            />
           ) : (
             <NewThreadView
               choices={choices}
@@ -561,6 +575,22 @@ export default function AgentsView() {
               onStarted={(r) => {
                 setRuns((prev) => (prev.some((x) => x.id === r.id) ? prev : [r, ...prev]));
                 setSelected(r.thread);
+                refreshProjects();
+              }}
+              onRaceStarted={(started, prompt, cwd) => {
+                setRuns((prev) => {
+                  const ids = new Set(prev.map((x) => x.id));
+                  return [...started.filter((x) => !ids.has(x.id)), ...prev];
+                });
+                const race: RaceSession = {
+                  id: `r-${Date.now()}`,
+                  prompt,
+                  cwd,
+                  runIds: started.map((r) => r.id),
+                  createdAt: new Date().toISOString(),
+                };
+                setActiveRace(race);
+                setSelected(`race:${race.id}`);
                 refreshProjects();
               }}
             />
@@ -599,6 +629,7 @@ export default function AgentsView() {
         onClose={() => setPaletteOpen(false)}
         projects={projects}
         threads={threads}
+        choices={choices ?? []}
         openTargets={openTargets}
         activeCwd={activeCwd}
         hasGit={Boolean(gitSnap?.isGit)}
@@ -607,6 +638,11 @@ export default function AgentsView() {
         onNewDebate={() => setSelected("debate:new")}
         onConnectAgent={() => openAgentHub("connect")}
         onSelectThread={(id) => setSelected(id)}
+        onQuickDispatched={(r) => {
+          setRuns((prev) => (prev.some((x) => x.id === r.id) ? prev : [r, ...prev]));
+          setSelected(r.thread);
+          refreshProjects();
+        }}
         onToggleDiff={() => {
           if (gitSnap?.isGit) setDiffOpen((v) => !v);
           else toast.error(t("Select a Git workspace to inspect diffs"));

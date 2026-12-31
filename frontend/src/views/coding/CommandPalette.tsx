@@ -10,12 +10,16 @@ import {
   PlugIcon,
   PlusIcon,
   SearchIcon,
+  SendIcon,
   SwordsIcon,
   TerminalIcon,
+  ZapIcon,
 } from "lucide-react";
+import { StartCodingThread } from "../../../wailsjs/go/app/App";
 import { useI18n } from "../../lib/i18n";
-import type { CodingOpenTargetItem, CodingProjectItem, CodingThread } from "./types";
-import { partsOf, threadTitle } from "./types";
+import { toast } from "../../lib/toasts";
+import type { CLIRunItem, CodingOpenTargetItem, CodingProjectItem, CodingThread } from "./types";
+import { partsOf, threadTitle, whereOf } from "./types";
 
 export interface PaletteAction {
   id: string;
@@ -32,6 +36,7 @@ export function CommandPalette({
   onClose,
   projects,
   threads,
+  choices = [],
   openTargets,
   activeCwd,
   hasGit,
@@ -45,11 +50,13 @@ export function CommandPalette({
   onOpenCommit,
   onPush,
   onOpenIn,
+  onQuickDispatched,
 }: {
   open: boolean;
   onClose: () => void;
   projects: CodingProjectItem[];
   threads: CodingThread[];
+  choices?: string[];
   openTargets: CodingOpenTargetItem[];
   activeCwd: string;
   hasGit: boolean;
@@ -63,18 +70,55 @@ export function CommandPalette({
   onOpenCommit: () => void;
   onPush: () => void;
   onOpenIn: (targetId: string) => void;
+  onQuickDispatched?: (run: CLIRunItem) => void;
 }) {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [dispatchMode, setDispatchMode] = useState(false);
+  const [dispCwd, setDispCwd] = useState("");
+  const [dispAgent, setDispAgent] = useState("");
+  const [dispWorktree, setDispWorktree] = useState(true);
+  const [dispBusy, setDispBusy] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setQuery("");
     setActive(0);
+    setDispatchMode(false);
+    setDispCwd(activeCwd || projects[0]?.path || "");
+    setDispAgent(choices[0] || "agy");
     requestAnimationFrame(() => inputRef.current?.focus());
-  }, [open]);
+  }, [open, activeCwd, projects, choices]);
+
+  const isDispatch = dispatchMode || query.startsWith(">");
+  const dispatchPrompt = (query.startsWith(">") ? query.slice(1) : query).trim();
+
+  const runQuickDispatch = async () => {
+    if (!dispatchPrompt || !dispAgent || dispBusy) return;
+    setDispBusy(true);
+    try {
+      const remote = whereOf(dispAgent) !== "core";
+      const run = (await StartCodingThread({
+        agent: dispAgent,
+        prompt: dispatchPrompt,
+        cwd: remote ? "" : dispCwd,
+        model: "",
+        ask: false,
+        worktree: !remote && dispWorktree,
+        branch: "",
+        baseBranch: "",
+      })) as unknown as CLIRunItem;
+      toast.success(t("Dispatched to {agent}", { agent: dispAgent }));
+      onClose();
+      onQuickDispatched?.(run);
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    } finally {
+      setDispBusy(false);
+    }
+  };
 
   const actions = useMemo<PaletteAction[]>(() => {
     const list: PaletteAction[] = [
@@ -229,30 +273,84 @@ export function CommandPalette({
     <div className="cd-pal-scrim" role="dialog" aria-modal="true" onClick={onClose} data-testid="coding-command-palette">
       <div className="cd-pal" onClick={(e) => e.stopPropagation()}>
         <div className="cd-pal-in">
-          <SearchIcon size={15} />
+          {isDispatch ? <ZapIcon size={15} /> : <SearchIcon size={15} />}
           <input
             ref={inputRef}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={t("Jump to project, thread, Git action, or editor…")}
+            placeholder={
+              isDispatch
+                ? t("Type a coding task and press Enter to dispatch…")
+                : t("Jump to project, thread, Git action… or type > to dispatch a task")
+            }
             onKeyDown={(e) => {
               if (e.key === "Escape") {
                 e.preventDefault();
                 onClose();
-              } else if (e.key === "ArrowDown") {
+              } else if (isDispatch && e.key === "Enter") {
+                e.preventDefault();
+                void runQuickDispatch();
+              } else if (!isDispatch && e.key === "ArrowDown") {
                 e.preventDefault();
                 setActive((i) => (filtered.length ? (i + 1) % filtered.length : 0));
-              } else if (e.key === "ArrowUp") {
+              } else if (!isDispatch && e.key === "ArrowUp") {
                 e.preventDefault();
                 setActive((i) => (filtered.length ? (i + filtered.length - 1) % filtered.length : 0));
-              } else if (e.key === "Enter") {
+              } else if (!isDispatch && e.key === "Enter") {
                 e.preventDefault();
                 exec(filtered[active]);
               }
             }}
           />
+          <button
+            type="button"
+            className={`cd-mini-btn${isDispatch ? " primary" : ""}`}
+            onClick={() => {
+              setDispatchMode((v) => !v);
+              inputRef.current?.focus();
+            }}
+            data-testid="palette-dispatch-toggle"
+          >
+            <ZapIcon size={11} /> {t("Dispatch")}
+          </button>
           <kbd>ESC</kbd>
         </div>
+        {isDispatch ? (
+          <div className="cd-pal-dispatch" data-testid="palette-quick-dispatch">
+            <select value={dispCwd} onChange={(e) => setDispCwd(e.target.value)} aria-label={t("Project")}>
+              {projects.map((p) => (
+                <option key={p.path} value={p.path}>
+                  {p.name}
+                </option>
+              ))}
+              {dispCwd && !projects.some((p) => p.path === dispCwd) && <option value={dispCwd}>{dispCwd}</option>}
+            </select>
+            <select value={dispAgent} onChange={(e) => setDispAgent(e.target.value)} aria-label={t("Agent")}>
+              {(choices.length ? choices : ["agy", "claude", "codex"]).map((a) => (
+                <option key={a} value={a}>
+                  {partsOf(a).cli} · {whereOf(a)}
+                </option>
+              ))}
+            </select>
+            <label className="cd-pal-wt">
+              <input
+                type="checkbox"
+                checked={dispWorktree}
+                disabled={whereOf(dispAgent) !== "core"}
+                onChange={(e) => setDispWorktree(e.target.checked)}
+              />
+              <span>{t("Worktree")}</span>
+            </label>
+            <button
+              type="button"
+              className="cd-mini-btn primary"
+              disabled={!dispatchPrompt || dispBusy}
+              onClick={() => void runQuickDispatch()}
+            >
+              <SendIcon size={11} /> {dispBusy ? t("Starting…") : t("Run")}
+            </button>
+          </div>
+        ) : (
         <div className="cd-pal-list">
           {filtered.length === 0 && <div className="cd-pal-empty">{t("No matching commands")}</div>}
           {filtered.map((item, idx) => (
@@ -273,6 +371,7 @@ export function CommandPalette({
             </button>
           ))}
         </div>
+        )}
       </div>
     </div>,
     document.body,

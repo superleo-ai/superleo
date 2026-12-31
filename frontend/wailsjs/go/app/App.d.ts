@@ -111,6 +111,8 @@ export function CodingGitStatus(arg1:string,arg2:string):Promise<app.CodingGitSn
 
 export function CodingListFiles(arg1:string,arg2:string):Promise<Array<string>>;
 
+export function CodingListeningPorts(arg1:string):Promise<Array<number>>;
+
 export function CodingOpenIn(arg1:string,arg2:string):Promise<void>;
 
 export function CodingOpenTargets():Promise<Array<app.CodingOpenTarget>>;

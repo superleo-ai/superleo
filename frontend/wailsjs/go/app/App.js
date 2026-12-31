@@ -206,6 +206,10 @@ export function CodingListFiles(arg1, arg2) {
   return window['go']['app']['App']['CodingListFiles'](arg1, arg2);
 }
 
+export function CodingListeningPorts(arg1) {
+  return window['go']['app']['App']['CodingListeningPorts'](arg1);
+}
+
 export function CodingOpenIn(arg1, arg2) {
   return window['go']['app']['App']['CodingOpenIn'](arg1, arg2);
 }

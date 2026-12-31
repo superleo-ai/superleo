@@ -71,8 +71,17 @@ func outcome(answer string, runErr error) (ok bool, errMsg string) {
 func main() {
 	// The document tools by hand; see doc.go. Before the flags: it takes none
 	// of the agent's.
-	if len(os.Args) > 1 && os.Args[1] == "doc" {
-		os.Exit(runDoc(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "doc":
+			os.Exit(runDoc(os.Args[2:]))
+		case "status":
+			os.Exit(runFleetStatus(os.Args[2:]))
+		case "run":
+			os.Exit(runFleetDispatch(os.Args[2:]))
+		case "handoff":
+			os.Exit(runFleetHandoff(os.Args[2:]))
+		}
 	}
 	var (
 		asJSON  = flag.Bool("json", false, "print one JSON object (answer, tools, timing) instead of the answer")

@@ -9,7 +9,7 @@ import {
   MessageSquareIcon,
   XIcon,
 } from "lucide-react";
-import { ResolveToolApproval } from "../../wailsjs/go/app/App";
+import { HandoffCodingSession, ResolveToolApproval } from "../../wailsjs/go/app/App";
 import { elapsed, type Host } from "../canvas/data";
 import { useI18n } from "../lib/i18n";
 import { PATHS, taskPath } from "../lib/routes";
@@ -78,6 +78,56 @@ export function DecisionsCard({
   const [resolved, setResolved] = useState<Set<string>>(() => new Set());
   const visible = items.filter((d) => !resolved.has(d.id));
   const urgentCount = visible.filter((d) => d.severity === "urgent").length;
+
+  // Pick the best idle local coding agent for instant 1-click handoff when a
+  // remote or local agent hits a rate limit.
+  const bestHandoffTarget = (sourceAgent?: string): string => {
+    const limited = new Set(
+      items
+        .filter((d) => d.kind === "limit" && d.agentId)
+        .map((d) => d.agentId!),
+    );
+    const localInstalled = new Set<string>(
+      (data.hosts ?? [])
+        .flatMap((h) => (h.agents ?? []).map((a) => a.name))
+        .filter((a) => a && !a.includes(".")),
+    );
+    for (const cand of ["agy", "codex", "claude", "grok"]) {
+      if (cand === sourceAgent || limited.has(cand)) continue;
+      if (localInstalled.size === 0 || localInstalled.has(cand)) return cand;
+    }
+    return sourceAgent === "agy" ? "codex" : "agy";
+  };
+
+  const handleInstantHandoff = async (item: DecisionItem) => {
+    if (!item.agentId) return;
+    const target = bestHandoffTarget(item.agentId);
+    setBusyId(item.id);
+    try {
+      const res: any = await HandoffCodingSession({
+        sourceId: item.convId || "",
+        sourceAgent: item.agentId,
+        targetAgent: target,
+        targetModel: "",
+        instruction: "Continue seamlessly from the rate-limited session.",
+        syncDiff: true,
+        ask: false,
+      });
+      setResolved((prev) => new Set(prev).add(item.id));
+      toast.success(
+        res?.syncNote
+          ? `${t("Handed off to {agent}", { agent: target })} · ${res.syncNote}`
+          : t("Handed off to {agent}", { agent: target }),
+      );
+      if (res?.run?.id) {
+        onNavigate?.(`${PATHS.coding}?run=${encodeURIComponent(res.run.id)}`);
+      }
+    } catch (e) {
+      toast.error(String(e instanceof Error ? e.message : e));
+    } finally {
+      setBusyId("");
+    }
+  };
 
   const toggleFold = () => setFolded((v) => {
     try { localStorage.setItem(DEC_FOLD_KEY, v ? "0" : "1"); } catch { /* ignore */ }
@@ -197,9 +247,21 @@ export function DecisionsCard({
                     </button>
                   </>
                 ) : item.action === "handoff" ? (
-                  <button type="button" className="wb-btn primary" onClick={() => handlePrimary(item)}>
-                    <ArrowRightLeftIcon size={12} />{t("Hand off")}
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      className="wb-btn primary"
+                      disabled={busyId === item.id}
+                      onClick={() => void handleInstantHandoff(item)}
+                      title={t("Sync diff & continue immediately on {agent}", { agent: bestHandoffTarget(item.agentId) })}
+                    >
+                      <ArrowRightLeftIcon size={12} />
+                      {busyId === item.id ? t("Handing off…") : `→ ${bestHandoffTarget(item.agentId)}`}
+                    </button>
+                    <button type="button" className="wb-btn ghost" onClick={() => handlePrimary(item)}>
+                      {t("Options")}
+                    </button>
+                  </>
                 ) : item.action === "reply" ? (
                   <button type="button" className="wb-btn primary" onClick={() => handlePrimary(item)}>
                     <MessageSquareIcon size={12} />{t("Reply")}

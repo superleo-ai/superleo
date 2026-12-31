@@ -1,7 +1,9 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AlertCircleIcon,
   ArrowLeftRightIcon,
   ArrowUpIcon,
+  CheckCircle2Icon,
   CheckIcon,
   ChevronDownIcon,
   ClipboardCheckIcon,
@@ -11,6 +13,8 @@ import {
   GitCommitHorizontalIcon,
   GitMergeIcon,
   GitPullRequestIcon,
+  GlobeIcon,
+  Loader2Icon,
   PlusIcon,
   ShieldCheckIcon,
   SparklesIcon,
@@ -112,6 +116,9 @@ export function GitToolbar({
   const [reviewCycles, setReviewCycles] = useState(2);
   const [reviewBusy, setReviewBusy] = useState(false);
 
+  // Live listening dev server ports for this worktree/cwd.
+  const [ports, setPorts] = useState<number[]>([]);
+
   const cwd = thread.latest.cwd;
   const { cli, host } = partsOf(thread.agent);
   const running = thread.latest.state === "running";
@@ -119,6 +126,29 @@ export function GitToolbar({
   const isLocal = !host;
   const isGit = Boolean(isLocal && git?.isGit);
   const fileCount = git?.files?.length ?? 0;
+
+  useEffect(() => {
+    if (!isLocal || !cwd) {
+      setPorts([]);
+      return;
+    }
+    let alive = true;
+    const poll = () => {
+      const fn = (window as any)?.go?.app?.App?.CodingListeningPorts;
+      if (typeof fn !== "function") return;
+      Promise.resolve(fn(cwd))
+        .then((list: number[]) => {
+          if (alive) setPorts(Array.isArray(list) ? list : []);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = window.setInterval(poll, 10000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [isLocal, cwd]);
 
   useEffect(() => {
     if (!handoffAgent && otherAgents[0]) setHandoffAgent(otherAgents[0]);
@@ -785,6 +815,61 @@ export function GitToolbar({
           </button>
         )}
       </div>
+      {(isGit || ports.length > 0 || thread.latest.state) && (
+        <div className="cd-delivery-bar" data-testid="coding-delivery-bar">
+          {isGit && (
+            <span className="cd-del-chip">
+              <GitBranchIcon size={11} />
+              <span>{git?.branch || "HEAD"}</span>
+              {Boolean(git?.ahead) && <em className="up">↑{git?.ahead}</em>}
+              {Boolean(git?.behind) && <em className="dn">↓{git?.behind}</em>}
+            </span>
+          )}
+          {isGit && (
+            <button type="button" className="cd-del-chip clickable" onClick={onToggleDiff}>
+              {fileCount > 0 ? (
+                <>
+                  {Boolean(git?.totalAdd) && <em className="add">+{git?.totalAdd}</em>}
+                  {Boolean(git?.totalDel) && <em className="del">−{git?.totalDel}</em>}
+                  <span>{fileCount} {fileCount === 1 ? t("file") : t("files")}</span>
+                </>
+              ) : (
+                <span>{t("Clean tree")}</span>
+              )}
+            </button>
+          )}
+          <span className={`cd-del-chip st-${thread.latest.state}`}>
+            {running ? (
+              <>
+                <Loader2Icon size={11} className="spin" />
+                <span>{t("Running…")}</span>
+              </>
+            ) : thread.latest.state === "error" ? (
+              <>
+                <AlertCircleIcon size={11} />
+                <span>{t("Failed")}</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2Icon size={11} />
+                <span>{t("Ready")}</span>
+              </>
+            )}
+          </span>
+          {ports.slice(0, 4).map((port) => (
+            <button
+              key={port}
+              type="button"
+              className="cd-del-chip port clickable"
+              onClick={() => openExternal(`http://127.0.0.1:${port}`)}
+              title={t("Open local preview on port {p}", { p: port })}
+            >
+              <GlobeIcon size={11} />
+              <span>:{port}</span>
+            </button>
+          ))}
+        </div>
+      )}
     </header>
   );
 }

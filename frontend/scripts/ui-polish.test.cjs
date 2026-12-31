@@ -59,3 +59,25 @@ test("response markdown rewrites file:// links for safe clickable rendering", ()
   assert.match(src, /function rewriteFileLinks\(/);
   assert.match(src, /\/__file__\//);
 });
+
+test("developer power features are wired across DiffInspector, DecisionsCard, GitToolbar, RaceCompare, and CommandPalette", () => {
+  const diffSrc = read("src/views/coding/DiffInspector.tsx");
+  assert.match(diffSrc, /export function formatReviewBatch\(/);
+  assert.match(diffSrc, /data-testid="diff-review-bar"/);
+
+  const briefSrc = read("src/world/CommandBrief.tsx");
+  assert.match(briefSrc, /handleInstantHandoff/);
+  assert.match(briefSrc, /HandoffCodingSession/);
+
+  const tbSrc = read("src/views/coding/GitToolbar.tsx");
+  assert.match(tbSrc, /data-testid="coding-delivery-bar"/);
+  assert.match(tbSrc, /CodingListeningPorts/);
+
+  const raceSrc = read("src/views/coding/RaceCompare.tsx");
+  assert.match(raceSrc, /CodingWorktreeMerge/);
+  assert.match(raceSrc, /CodingWorktreeRemove/);
+
+  const palSrc = read("src/views/coding/CommandPalette.tsx");
+  assert.match(palSrc, /data-testid="palette-quick-dispatch"/);
+  assert.match(palSrc, /StartCodingThread/);
+});

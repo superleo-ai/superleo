@@ -1695,3 +1695,89 @@ func (a *App) CodingOpenIn(path, target string) error {
 		return fmt.Errorf("unknown target %q", target)
 	}
 }
+
+// CodingListeningPorts returns sorted localhost TCP ports currently listened on
+// by processes whose working directory is inside cwd (e.g. dev servers started
+// in this worktree). Best-effort: returns an empty slice if lsof is absent.
+func (a *App) CodingListeningPorts(cwd string) []int {
+	dir := normalizeDirPath(cwd)
+	if dir == "" || runtime.GOOS == "windows" {
+		return []int{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, "lsof", "-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pn").Output()
+	if err != nil || len(out) == 0 {
+		return []int{}
+	}
+	pidPorts := parseLsofListenPorts(string(out))
+	if len(pidPorts) == 0 {
+		return []int{}
+	}
+	pids := make([]string, 0, len(pidPorts))
+	for pid := range pidPorts {
+		pids = append(pids, pid)
+	}
+	cwdOut, err := exec.CommandContext(ctx, "lsof", "-a", "-d", "cwd", "-Fn", "-p", strings.Join(pids, ",")).Output()
+	if err != nil || len(cwdOut) == 0 {
+		return []int{}
+	}
+	matched := map[int]struct{}{}
+	curPID := ""
+	for _, line := range strings.Split(string(cwdOut), "\n") {
+		if strings.HasPrefix(line, "p") {
+			curPID = strings.TrimSpace(line[1:])
+		} else if strings.HasPrefix(line, "n") && curPID != "" {
+			procDir := normalizeDirPath(strings.TrimSpace(line[1:]))
+			if procDir == dir || strings.HasPrefix(procDir, dir+string(filepath.Separator)) {
+				for _, port := range pidPorts[curPID] {
+					matched[port] = struct{}{}
+				}
+			}
+		}
+	}
+	ports := make([]int, 0, len(matched))
+	for p := range matched {
+		ports = append(ports, p)
+	}
+	sort.Ints(ports)
+	return ports
+}
+
+// parseLsofListenPorts parses `lsof -nP -iTCP -sTCP:LISTEN -F pn` output into
+// pid -> unique local TCP ports (excluding system/ephemeral SuperLeo ports).
+func parseLsofListenPorts(raw string) map[string][]int {
+	res := map[string][]int{}
+	seen := map[string]map[int]struct{}{}
+	curPID := ""
+	for _, line := range strings.Split(raw, "\n") {
+		if strings.HasPrefix(line, "p") {
+			curPID = strings.TrimSpace(line[1:])
+			continue
+		}
+		if !strings.HasPrefix(line, "n") || curPID == "" {
+			continue
+		}
+		addr := strings.TrimSpace(line[1:])
+		idx := strings.LastIndex(addr, ":")
+		if idx < 0 || idx+1 >= len(addr) {
+			continue
+		}
+		portStr := addr[idx+1:]
+		if sp := strings.IndexAny(portStr, " \t("); sp >= 0 {
+			portStr = portStr[:sp]
+		}
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1024 || port > 65535 || port == 43119 || port == 43781 || port == 43782 {
+			continue
+		}
+		if seen[curPID] == nil {
+			seen[curPID] = map[int]struct{}{}
+		}
+		if _, dup := seen[curPID][port]; !dup {
+			seen[curPID][port] = struct{}{}
+			res[curPID] = append(res[curPID], port)
+		}
+	}
+	return res
+}

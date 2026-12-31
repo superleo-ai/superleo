@@ -10,6 +10,7 @@ import {
   ShieldCheckIcon,
   SparklesIcon,
   TerminalIcon,
+  TrophyIcon,
   ZapIcon,
 } from "lucide-react";
 import {
@@ -57,6 +58,7 @@ export function NewThreadView({
   initialAgent,
   onConnectAgent,
   onStarted,
+  onRaceStarted,
 }: {
   choices: string[] | null;
   projects: CodingProjectItem[];
@@ -66,6 +68,7 @@ export function NewThreadView({
   initialAgent?: string;
   onConnectAgent?: () => void;
   onStarted: (r: CLIRunItem) => void;
+  onRaceStarted?: (runs: CLIRunItem[], prompt: string, cwd: string) => void;
 }) {
   const { t } = useI18n();
   const navigate = useNavigate();
@@ -79,6 +82,8 @@ export function NewThreadView({
   const [branches, setBranches] = useState<CodingGitBranchItem[]>([]);
   const [busy, setBusy] = useState(false);
   const [fallback, setFallback] = useState(() => loadStored(LAST_AGENT_KEY));
+  const [raceMode, setRaceMode] = useState(false);
+  const [raceAgents, setRaceAgents] = useState<string[]>([]);
   const box = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -178,8 +183,45 @@ export function NewThreadView({
     });
   };
 
+  const toggleRaceAgent = (n: string) => {
+    setRaceAgents((prev) => (prev.includes(n) ? prev.filter((x) => x !== n) : [...prev, n]));
+  };
+
   const start = async () => {
-    if (!task.trim() || !agent || busy) return;
+    if (!task.trim() || busy) return;
+    if (raceMode) {
+      const picked = raceAgents.length >= 2 ? raceAgents : names.slice(0, 2);
+      if (picked.length < 2) {
+        toast.error(t("Select at least 2 agents to race"));
+        return;
+      }
+      setBusy(true);
+      try {
+        const started = await Promise.all(
+          picked.map((ag) => {
+            const remote = whereOf(ag) !== "core";
+            return StartCodingThread({
+              agent: ag,
+              prompt: task.trim(),
+              cwd: remote ? "" : cwd.trim(),
+              model: "",
+              ask,
+              worktree: !remote && (activeProject?.isGit ?? branches.length > 0),
+              branch: "",
+              baseBranch: baseBranch.trim(),
+            }) as unknown as Promise<CLIRunItem>;
+          }),
+        );
+        if (onRaceStarted) onRaceStarted(started, task.trim(), cwd.trim());
+        else if (started[0]) onStarted(started[0]);
+      } catch (e) {
+        toast.error(String(e instanceof Error ? e.message : e));
+      } finally {
+        setBusy(false);
+      }
+      return;
+    }
+    if (!agent) return;
     setBusy(true);
     try {
       const run = (await StartCodingThread({
@@ -292,9 +334,12 @@ export function NewThreadView({
             </button>
             <button
               type="button"
-              className={worktree && canWorktree ? "on" : ""}
+              className={worktree && canWorktree && !raceMode ? "on" : ""}
               disabled={!canWorktree}
-              onClick={() => setWorktree(true)}
+              onClick={() => {
+                setRaceMode(false);
+                setWorktree(true);
+              }}
               title={
                 canWorktree
                   ? t("Create an isolated Git worktree & branch so parallel agents never collide")
@@ -304,8 +349,41 @@ export function NewThreadView({
             >
               <GitBranchIcon size={12} /> {t("New worktree")}
             </button>
+            {names.length >= 2 && (
+              <button
+                type="button"
+                className={raceMode ? "on" : ""}
+                onClick={() => {
+                  setRaceMode((v) => {
+                    const next = !v;
+                    if (next && raceAgents.length < 2) setRaceAgents(names.slice(0, 2));
+                    return next;
+                  });
+                }}
+                title={t("Run 2+ agents in parallel worktrees and pick the best diff")}
+                data-testid="coding-race-toggle"
+              >
+                <TrophyIcon size={12} /> {t("Race (2+)")}
+              </button>
+            )}
           </div>
         </div>
+
+        {raceMode && (
+          <div className="cd-race-pick" data-testid="coding-race-picker">
+            <span>{t("Race agents:")}</span>
+            {names.map((n) => (
+              <button
+                key={n}
+                type="button"
+                className={`cd-mini-btn${raceAgents.includes(n) ? " primary" : ""}`}
+                onClick={() => toggleRaceAgent(n)}
+              >
+                {partsOf(n).cli} · {whereOf(n)}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/* Worktree branch options when enabled */}
         {worktree && canWorktree && (
@@ -349,8 +427,14 @@ export function NewThreadView({
               : t("Loading…")
           }
           onSend={() => void start()}
-          sendable={!!task.trim() && !!agent && !busy}
-          sendLabel={worktree && canWorktree ? t("Start in worktree") : t("Start thread")}
+          sendable={!!task.trim() && (raceMode ? raceAgents.length >= 2 : !!agent) && !busy}
+          sendLabel={
+            raceMode
+              ? t("Start {n}-agent race", { n: Math.max(raceAgents.length, 2) })
+              : worktree && canWorktree
+                ? t("Start in worktree")
+                : t("Start thread")
+          }
           foot={
             <>
               {agent && (
