@@ -8,7 +8,7 @@
     "build": "tsc && vite build",
     "build:world-embed": "tsc && vite build --config vite.world-embed.config.ts",
     "preview": "vite preview",
-    "test:desktop": "node --test scripts/desktop-regression.test.cjs scripts/schedule.test.cjs scripts/travel.test.cjs scripts/world-mentions.test.cjs scripts/queen-thinker.test.cjs scripts/coding-sessions.test.cjs scripts/card-stack.test.cjs"
+    "test:desktop": "node --test scripts/desktop-regression.test.cjs scripts/schedule.test.cjs scripts/travel.test.cjs scripts/world-mentions.test.cjs scripts/queen-thinker.test.cjs scripts/coding-sessions.test.cjs scripts/card-stack.test.cjs scripts/coding-workbench.test.cjs scripts/command-brief.test.cjs scripts/ui-polish.test.cjs"
   },
   "dependencies": {
     "@ai-gui/core": "^0.36.3",
@@ -23,6 +23,8 @@
     "@fontsource-variable/geist": "^5.3.0",
     "@fontsource-variable/geist-mono": "^5.3.0",
     "@types/three": "^0.185.4",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/xterm": "^6.0.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "echarts-gl": "^2.1.0",

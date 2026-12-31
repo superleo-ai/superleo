@@ -1,7 +1,7 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import {
-  ArrowUpIcon, HexagonIcon, SearchIcon,
+  ArrowUpIcon, HexagonIcon,
   PlusIcon, SquareIcon, SquarePenIcon, TerminalIcon, TriangleAlertIcon, XIcon,
   LayoutDashboardIcon, ActivityIcon, GaugeIcon, ScrollTextIcon, PaperclipIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, HistoryIcon, MessagesSquareIcon,
 } from "lucide-react";
@@ -169,7 +169,6 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
   // run, a terminal session, a worker or an agent. "" is the queen's chat.
   const [conv, setConv] = useState("");
   const [convStamp, setConvStamp] = useState(0);
-  const [sideSearch, setSideSearch] = useState(false);
   const convChanged = useCallback(() => setConvStamp((n) => n + 1), []);
   const [params, setParams] = useSearchParams();
   const attention = attentionItems;
@@ -366,7 +365,6 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
         <div className="dk-ws">
           <b>SuperLeo</b>
           <div className="dk-ws-acts">
-            <button className={`dk-icon${sideSearch ? " on" : ""}`} title={t("Search")} aria-label={t("Search")} aria-pressed={sideSearch} onClick={() => setSideSearch((v) => !v)}><SearchIcon size={16} /></button>
             <button className="dk-icon" title={t("New chat")} aria-label={t("New chat")} onClick={() => { setEarlier(false); setConv(""); chat.newSession(); setOnQueen(false); }}><SquarePenIcon size={16} /></button>
             <button className="dk-icon" title={t("Hide sidebar")} aria-label={t("Hide sidebar")} aria-controls="desk-sidebar" aria-expanded="true" onClick={() => foldSide(true)}><PanelLeftCloseIcon size={16} /></button>
           </div>
@@ -397,7 +395,7 @@ export default function DeskView({ approvals, openSession, onSessionOpened, atte
           </div>
         )}
 
-        <ConversationList compact hideMain searchOpen={sideSearch} onCloseSearch={() => setSideSearch(false)} refresh={convStamp}
+        <ConversationList compact hideMain refresh={convStamp}
           openId={conv || `queen:${chat.sessionId}`}
           onOpen={(c) => { if (c.kind === "queen") pickSession(c.session); else { setEarlier(false); setConv(c.id); } }}
           onDeleted={(c) => { if (c.id === conv) setConv(""); else if (c.kind === "queen" && c.session === chat.sessionId) pickSession(queenId); }} />

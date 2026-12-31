@@ -5,6 +5,7 @@ import type { AttentionItem } from "../canvas/attention";
 import type { Member } from "../components/HiveMeter";
 import { translate } from "../lib/i18n";
 import type { AgendaEntry } from "./agenda";
+import type { FleetOverview } from "./fleetTelemetry";
 import { getQueenName } from "../lib/queenName";
 import { engineLabel, queenEngineNote } from "../lib/format";
 
@@ -30,6 +31,8 @@ export interface WorldData {
   hosts?: Host[] | null;
   /** The HA services that move between hosts. */
   services?: HAService[];
+  /** Unified telemetry across all local & remote coding agents ("one ring"). */
+  fleet?: FleetOverview | null;
 }
 
 export const short = (n: string) => n.replace(/^superleo-worker-/, "w").replace(/^superleo-/, "");
@@ -53,10 +56,30 @@ export function clisOf(a: { activity?: CCActivity | null; cliActivity?: Record<s
   return out;
 }
 
-/** A robot's own terminal state from its CLI's sessions: what its label says. */
+/** A robot's own terminal state from its CLI's sessions: what its 3D pill says.
+ *  Shows the actual project and active tool/wait reason instead of a generic
+ *  "1 session working" so the CEO can see what each agent is doing at a glance. */
 export function termState(act: CCActivity | undefined) {
   const work = act?.working ?? 0, wait = act?.waiting ?? 0;
-  const status = work ? translate(work === 1 ? "1 session working" : "{count} sessions working", { count: work }) : wait ? translate("waiting for you") : "";
+  const sessions = act?.sessions ?? [];
+  const waitSess = sessions.find((s) => s.state === "waiting");
+  const workSess = sessions.find((s) => s.state === "working");
+  let status = "";
+  if (wait > 0 && waitSess) {
+    const proj = waitSess.project ? `${waitSess.project} · ` : "";
+    status = waitSess.wait === "permission"
+      ? `${proj}${translate("OK?")}${waitSess.tool ? ` ${toolName(waitSess.tool)}` : ""}`
+      : `${proj}${translate("waiting for you")}`;
+  } else if (work > 0 && workSess) {
+    const proj = workSess.project || "";
+    const tool = toolName(workSess.tool);
+    const core = proj && tool ? `${proj} · ${tool}` : proj ? `${proj} · ${translate("working")}` : tool || translate("working");
+    status = work > 1 ? `${core} +${work - 1}` : core;
+  } else if (work > 0) {
+    status = translate(work === 1 ? "1 session working" : "{count} sessions working", { count: work });
+  } else if (wait > 0) {
+    status = translate("waiting for you");
+  }
   return { work, wait, status };
 }
 

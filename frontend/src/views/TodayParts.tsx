@@ -142,11 +142,12 @@ function Card({ icon, label, chip, value, sub, onClick, onUnpin }: {
   );
 }
 
-export function TodayCards({ showWellbeing, showFinance, onUnpinWellbeing, onUnpinFinance }: {
+export function TodayCards({ showWellbeing, showFinance, onUnpinWellbeing, onUnpinFinance, bare = false }: {
   showWellbeing: boolean;
   showFinance: boolean;
   onUnpinWellbeing?: () => void;
   onUnpinFinance?: () => void;
+  bare?: boolean;
 }) {
   const { t, language } = useI18n();
   const navigate = useNavigate();
@@ -161,8 +162,8 @@ export function TodayCards({ showWellbeing, showFinance, onUnpinWellbeing, onUnp
   const hasFin = !!main;
   if (!hasWell && !hasFin) return null;
 
-  return (
-    <div className="ab-stats">
+  const content = (
+    <>
       {hasWell && well && well.recovery !== undefined && (
         <Card icon={<HeartPulse size={14} />} label={t("Wellbeing")} onClick={() => navigate(PATHS.wellbeing)} onUnpin={onUnpinWellbeing}
           chip={<span className={`ab-chip ${recoveryTone(well.recovery) === "good" ? "up" : recoveryTone(well.recovery) === "low" ? "dn" : "warn"}`}>{t(recoveryWord(well.recovery))}</span>}
@@ -180,11 +181,21 @@ export function TodayCards({ showWellbeing, showFinance, onUnpinWellbeing, onUnp
             sub={`${money(main.value, main.currency, loc, 0)} · ${main.day >= 0 ? "+" : "−"}${money(Math.abs(main.day), main.currency, loc, 0)} ${t("today")}`} />
         );
       })()}
-    </div>
+    </>
   );
+
+  return bare ? content : <div className="ab-stats">{content}</div>;
 }
 
 // ── The day ────────────────────────────────────────────────────────────────
+
+/** Whether Today has nothing to show (no scheduled items, in-progress tasks, or projects). */
+export function isTodayEmpty(now: number, noted: TodayData): boolean {
+  const today = localDay(new Date(now));
+  if (noted.items.some((it) => dayOf(it) === today)) return false;
+  if (noted.tasks.some((k) => !k.completed && (k.progress > 0 || k.workSessions > 0 || k.workedMinutes > 0))) return false;
+  return !noted.projects.some((p) => (p.progress?.tasksTotal ?? 0) > 0 || p.pinned);
+}
 
 /** Today in time order with a line at now; then the to-dos under way and the projects. */
 export function DayColumn({ now, noted, onUnpin }: { now: number; noted: TodayData; onUnpin?: () => void }) {
@@ -202,16 +213,23 @@ export function DayColumn({ now, noted, onUnpin }: { now: number; noted: TodayDa
   }, [noted.projects]);
   const projects = noted.projects.filter((p) => (p.progress?.tasksTotal ?? 0) > 0 || p.pinned).slice(0, 4);
 
+  const empty = items.length === 0 && working.length === 0 && projects.length === 0;
+  const emptyMsg = !noted.loaded ? "…" : !noted.ok ? t("Schedule not connected") : t("Nothing scheduled");
   const nowAt = items.findIndex((it) => !it.allDay && at(it) > now);
   const line = nowAt === -1 ? items.length : nowAt;
   const open = (it: ScheduleItem) => navigate(`${PATHS.schedule}?id=${encodeURIComponent(it.id)}`);
 
   return (
-    <section className="ab-box ab-day" aria-label={t("Today")}>
-      <h3>{t("Today")}<em>{items.length}</em><button type="button" className="ab-link" onClick={() => navigate(PATHS.schedule)}>{t("Schedule")}<ChevronRightIcon size={12} /></button><UnpinBtn onUnpin={onUnpin} /></h3>
-      {!noted.loaded && <div className="ab-none">…</div>}
-      {noted.loaded && !noted.ok && <div className="ab-none">{t("Schedule not connected")}</div>}
-      {noted.ok && items.length === 0 && <div className="ab-none">{t("Nothing scheduled")}</div>}
+    <section className={`ab-box ab-day${empty ? " empty" : ""}`} aria-label={t("Today")}>
+      <h3>
+        {t("Today")}<em>{items.length}</em>
+        {empty && <span className="ab-day-msg">{emptyMsg}</span>}
+        <button type="button" className="ab-link" onClick={() => navigate(PATHS.schedule)}>{t("Schedule")}<ChevronRightIcon size={12} /></button>
+        <UnpinBtn onUnpin={onUnpin} />
+      </h3>
+      {!empty && !noted.loaded && <div className="ab-none">…</div>}
+      {!empty && noted.loaded && !noted.ok && <div className="ab-none">{t("Schedule not connected")}</div>}
+      {!empty && noted.ok && items.length === 0 && <div className="ab-none">{t("Nothing scheduled")}</div>}
       {items.length > 0 && (
         <ol className="ab-tl">
           {items.map((it, i) => {

@@ -1,9 +1,9 @@
 import type React from "react";
-import { fmtK, tokPerSec, usePulse } from "../components/Reactor";
-import { isToday, type Hive } from "../canvas/data";
-import type { CodingRun } from "../canvas/tiles";
+import { fmtK, usePulse } from "../components/Reactor";
 import { useTween } from "../lib/useTween";
 import { useI18n } from "../lib/i18n";
+import type { WorldData } from "./clusterData";
+import { summarizeFleet } from "./fleetTelemetry";
 
 /** A number that eases to its next value instead of jumping. */
 function N({ v, fmt = fmtK }: { v: number; fmt?: (n: number) => string }) {
@@ -23,40 +23,28 @@ const intK = (n: number) => fmtK(Math.round(n));
 const int = (n: number) => String(Math.round(n));
 
 /**
- * The core's live figures as panes of light pinned to the corners of the 3D
- * view, over the scene and out of the pointer's way: what it has done (top
- * right), what the hive is carrying (bottom left), what it weighs (bottom
- * right); the top left is the hive's own (World.tsx Hud). Pushed by the pulse, like everything
- * else that moves here.
+ * The fleet's live figures as panes of light pinned to the right corners of the
+ * 3D view: turns & tool calls across hive + coding agents (top right) and
+ * process weight (bottom right). The left side is owned by Hud, DecisionsCard,
+ * and LiveWorkCard.
  */
-export default function StatsHud({ hive, runs, on }: { hive: Hive; runs: CodingRun[]; on: boolean }) {
+export default function StatsHud({ data, on }: { data: WorldData; on: boolean }) {
   const { t } = useI18n();
   const p = usePulse();
+  const fl = summarizeFleet(data);
   const cls = (corner: string) => `wl-holo ${corner}${on ? "" : " off"}`;
-  const running = hive.tasks.filter((x) => x.state === "running");
-  const busy = new Set(running.map((x) => x.worker)).size;
-  const coding = runs.filter((r) => r.state === "running").length;
-  const failed = hive.tasks.filter((x) => x.state === "failed" && isToday(x.started_at)).length;
+  const totalTurns = p.rounds + fl.codingRunsToday;
+  const totalCalls = p.calls + (fl.totalToolCalls - (data.meter.total.calls ?? 0));
   return (
     <>
       <div className={cls("tr")} aria-hidden={!on}>
         <div className="wh-row">
-          <Fig main v={<N v={p.rounds} fmt={int} />} label={t("turns")} />
-          <Fig v={<N v={p.calls} fmt={intK} />} label={t("tool calls")} />
+          <Fig main v={<N v={totalTurns} fmt={int} />} label={t("turns")} />
+          <Fig v={<N v={totalCalls} fmt={intK} />} label={t("tool calls")} />
         </div>
         <div className="wh-line">
           <span>{t("shells")} <b>{p.shells}</b></span><span>{t("writes")} <b>{p.writes}</b></span>
-          <span>mcp <b>{p.mcp}</b></span><span>{t("memory")} <b>{p.memory}</b></span>
-        </div>
-      </div>
-      <div className={cls("bl")} aria-hidden={!on}>
-        <div className="wh-row">
-          <Fig main v={running.length} label={t("orders in flight")} />
-          <Fig v={coding} label={t("coding runs going")} />
-        </div>
-        <div className="wh-row">
-          <Fig v={busy} label={t("workers busy")} />
-          <Fig v={failed} label={t("failed today")} bad={failed > 0} />
+          <span>mcp <b>{p.mcp}</b></span><span>{t("agents")} <b>{fl.agentsBusy}/{fl.agentsTotal}</b></span>
         </div>
       </div>
       <div className={cls("br")} aria-hidden={!on}>

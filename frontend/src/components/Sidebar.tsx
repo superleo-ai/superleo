@@ -56,7 +56,7 @@ const NAV: {
       { key: "chat", label: "Chat", Icon: MessageSquareIcon, shortcut: "1" },
       { key: "hive", label: "Dashboard", Icon: GaugeIcon },
       { key: "routines", label: "Automation", Icon: WorkflowIcon },
-      { key: "coding", label: "Coding", Icon: TerminalIcon },
+      { key: "coding", label: "Coding", Icon: TerminalIcon, shortcut: "2" },
       { key: "browser", label: "Browser", Icon: GlobeIcon },
     ],
   },

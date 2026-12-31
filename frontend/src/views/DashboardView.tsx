@@ -73,8 +73,8 @@ function Overview({ hive, now, attention, onOpenConversation }: {
     </div>
   );
   return (
-    <AgentsBoard hive={hive} now={now} attention={attention} onOpenConversation={onOpenConversation} pulse={pulse} hosts={topo.hosts} runs={runs}
-      stats={{ usage: stats.dash?.usage, graph: stats.graph, inv: stats.inv }} chips={chips} engine={<ReactorBlock pulse={pulse} stats={stats} />} />
+    <AgentsBoard hive={hive} now={now} attention={attention} onOpenConversation={onOpenConversation} pulse={pulse} hosts={topo.hosts} services={topo.services} runs={runs}
+      stats={{ usage: stats.dash?.usage, graph: stats.graph, inv: stats.inv, memoryMode: brain, engineLabel: extEngine || stats.dash?.llm?.model || "" }} chips={chips} engine={<ReactorBlock pulse={pulse} stats={stats} />} />
   );
 }
 

@@ -1,7 +1,7 @@
 /** The conversations of one coding agent, for its card. */
 export type CodingConv = {
   id: string; kind: string; name?: string; agent?: string; machine?: string; title: string;
-  at: string; state?: string; source?: string; cwd?: string;
+  last?: string; at: string; state?: string; source?: string; cwd?: string;
 };
 
 /** "claude.mac" is the claude CLI on the machine mac; "claude" is the core's. */
@@ -17,7 +17,11 @@ const stamp = (c: CodingConv) => { const n = Date.parse(c.at); return isNaN(n) ?
 export function sessionsOf(items: CodingConv[], agent: string): CodingConv[] {
   const { cli, machine } = splitAgent(agent);
   return items
-    .filter((c) => c.kind === "coding" && (c.agent || c.name || "") === cli && (c.machine ?? "") === machine)
+    .filter((c) => {
+      if (c.kind !== "coding" || (c.machine ?? "") !== machine) return false;
+      const raw = c.agent || c.name || "";
+      return raw === cli || (machine !== "" && raw === `${cli}.${machine}`);
+    })
     .sort((a, b) => stamp(b) - stamp(a));
 }
 

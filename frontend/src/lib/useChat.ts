@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { EventsOn } from "../../wailsjs/runtime";
-import { CancelChat, ChatHistory, SendChat } from "../../wailsjs/go/app/App";
+import { CancelChat, ChatHistory, SendChat, TurnTrace, TurnTraces } from "../../wailsjs/go/app/App";
 import {
   AskSummary,
   ChatCancelled,
@@ -689,39 +689,115 @@ function lintRetryLine(content: string | undefined): string {
 
   const loadSession = useCallback(
     async (id: string) => {
-      const turns = await ChatHistory(id);
+      const [turns, traces] = await Promise.all([
+        ChatHistory(id),
+        TurnTraces(20).catch(() => []),
+      ]);
       detachAll();
-      setMessages(
-        (turns || []).map((t) => ({
+      const base: ChatMessage[] = (turns || []).map((t) => ({
+        id: makeId(),
+        role: t.role as ChatMessage["role"],
+        content: t.content,
+        kind:
+          t.kind === "context" || isInjectedMemory(t.role, t.content)
+            ? ("context" as const)
+            : t.kind === "interim"
+              ? ("interim" as const)
+              : undefined,
+        emotion: t.emotion || undefined,
+        engine: t.engine || undefined,
+        standInFor: t.stand_in_for || undefined,
+        costUsd: t.cost_usd || undefined,
+        // The working, recovered from the scripts the transcript hid, so a
+        // reopened conversation still shows what the agent did and not just
+        // what it concluded. Same progress block as a live turn, already
+        // collapsed — the run is over.
+        progress: (t.steps || []).map((text) => ({
           id: makeId(),
-          role: t.role as ChatMessage["role"],
-          content: t.content,
-          kind:
-            t.kind === "context" || isInjectedMemory(t.role, t.content)
-              ? ("context" as const)
-              : t.kind === "interim"
-                ? ("interim" as const)
-                : undefined,
-          emotion: t.emotion || undefined,
-          engine: t.engine || undefined,
-          standInFor: t.stand_in_for || undefined,
-          costUsd: t.cost_usd || undefined,
-          // The working, recovered from the scripts the transcript hid, so a
-          // reopened conversation still shows what the agent did and not just
-          // what it concluded. Same progress block as a live turn, already
-          // collapsed — the run is over.
-          progress: (t.steps || []).map((text) => ({
-            id: makeId(),
-            kind: "tool" as const,
-            text,
-          })),
+          kind: "tool" as const,
+          text,
         })),
-      );
+      }));
+
+      // Re-attach turns still running in this conversation (e.g. started from
+      // the 3D world bar/card or before this chat window was reopened), so the
+      // user's own prompt bubble and live working state are immediately shown
+      // in the right order instead of a headless yellow working box.
+      const active = ((traces || []) as Array<{
+        id?: string;
+        session?: string;
+        state?: string;
+        message?: string;
+        started?: string;
+        engines?: string[];
+        partial?: string;
+      }>)
+        .filter((r) => r && r.state === "running" && r.session === id && r.id)
+        .reverse();
+
+      const hydrateIds: Array<{ askId: string; requestId: string }> = [];
+      for (const r of active) {
+        const reqId = r.id!;
+        const askId = makeId();
+        attached.current.add(askId);
+        running.current.add(askId);
+        bound.current.set(reqId, askId);
+        request.current.set(askId, reqId);
+        const prompt = (r.message || "").trim();
+        const tail = base[base.length - 1];
+        if (prompt && !(tail && tail.role === "user" && tail.content.trim() === prompt)) {
+          base.push({ id: makeId(), role: "user", content: prompt });
+        }
+        const rawPartial = r.partial || "";
+        if (rawPartial) streamed.current.set(askId, rawPartial);
+        const startedAt = r.started ? Date.parse(r.started) || Date.now() : Date.now();
+        base.push({
+          id: askId,
+          role: "assistant",
+          content: rawPartial ? visibleAnswer(rawPartial) : "",
+          streaming: true,
+          engine: r.engines?.[r.engines.length - 1] || undefined,
+          progress: [],
+          startedAt,
+        });
+        hydrateIds.push({ askId, requestId: reqId });
+      }
+
+      setMessages(base);
       setTrace([]);
       setSessionId(id);
       rememberSession(id);
+
+      // Hydrate steps emitted before this window opened (and catch the rare
+      // race where the turn finished while loadSession was in flight).
+      for (const { askId, requestId } of hydrateIds) {
+        void TurnTrace(requestId)
+          .then((tr: any) => {
+            if (!tr || !attached.current.has(askId)) return;
+            if (tr.state && tr.state !== "running") {
+              if (sessionRef.current === id) void loadRef.current(id).catch(() => {});
+              return;
+            }
+            const prior: ProgressStep[] = [];
+            for (const ev of (tr.events || []) as Array<{ type?: string; tool?: string; text?: string }>) {
+              if (ev.type === "tool_call" && ev.tool) {
+                prior.push({ id: makeId(), kind: "tool", text: `Calling ${ev.tool}`, tool: ev.tool });
+              } else if (ev.type === "state_update" && ev.text) {
+                const text = cleanProgress(ev.text);
+                if (text) prior.push({ id: makeId(), kind: "state", text });
+              }
+            }
+            if (prior.length > 0) {
+              patchMessage(askId, (m) => ({
+                ...m,
+                progress: m.progress && m.progress.length > 0 ? [...prior, ...m.progress] : prior,
+              }));
+            }
+          })
+          .catch(() => {});
+      }
     },
-    [detachAll],
+    [detachAll, patchMessage],
   );
 
   // A turn started in this conversation somewhere else — the phone, the iPad,
@@ -770,6 +846,23 @@ function lintRetryLine(content: string | undefined): string {
       if (item.kind === "event") {
         queue.current.set(requestId, [item]);
         adoptTurn({ requestId, sessionId: sid, message: "" });
+        // Recover the user's prompt bubble from the turn journal so a turn
+        // joined mid-flight never renders as a headless working box.
+        void TurnTrace(requestId)
+          .then((tr: any) => {
+            const prompt = (tr?.message || "").trim();
+            const askId = bound.current.get(requestId);
+            if (!prompt || !askId || !attached.current.has(askId)) return;
+            setMessages((prev) => {
+              const idx = prev.findIndex((m) => m.id === askId);
+              if (idx === -1) return prev;
+              const before = prev[idx - 1];
+              if (before && before.role === "user" && before.content.trim() === prompt) return prev;
+              const userMsg: ChatMessage = { id: makeId(), role: "user", content: prompt };
+              return [...prev.slice(0, idx), userMsg, ...prev.slice(idx)];
+            });
+          })
+          .catch(() => {});
       } else if (running.current.size === 0) {
         void loadRef.current(sid).catch(() => {});
       }

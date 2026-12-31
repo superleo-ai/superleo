@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ChevronDownIcon, GaugeIcon, HomeIcon, LocateFixedIcon, MinusIcon, MoonIcon, PlusIcon, RotateCcwIcon, RotateCwIcon, SunIcon } from "lucide-react";
-import { Dashboards, DesktopStatus, MCP, NotedToday, Skills } from "../../wailsjs/go/app/App";
+import { Dashboards, DesktopStatus, FleetOverview as FetchFleetOverview, MCP, NotedToday, Skills } from "../../wailsjs/go/app/App";
 import { translate } from "../lib/i18n";
 import { EventsOn } from "../../wailsjs/runtime";
 import { useBees, useCodingRuns, useHive, useHosts, useLinkedAgents, useWorkers } from "../canvas/data";
@@ -13,10 +13,12 @@ import type { ViewKey } from "../lib/types";
 import { WorldEngine, type Picked } from "./engine";
 import { cluster, lensOf, type WorldData } from "./cluster";
 import { useFeatures } from "../lib/features";
-import { worldBus } from "./bus";
+import { focusInWorld, worldBus } from "./bus";
 import Inspector from "./Inspector";
 import Command from "./Command";
 import StatsHud from "./StatsHud";
+import { DecisionsCard, LiveWorkCard } from "./CommandBrief";
+import { summarizeFleet, type FleetOverview } from "./fleetTelemetry";
 import { agendaOf, touchesNoted, type AgendaEntry } from "./agenda";
 import { dashboards as dashApi, type Dashboard } from "../lib/dashboards";
 import { holoLines } from "./holoLines";
@@ -106,6 +108,7 @@ export default function World({ view, onFlipTheme }: { view: ViewKey; onFlipThem
   const engine = useRef<WorldEngine<WorldData> | null>(null);
   const navigate = useNavigate();
   const [picked, setPicked] = useState<Picked | null>(null);
+  const [screenFocus, setScreenFocus] = useState(false);
   const [inset, setInsetState] = useState(0);
   const [dash, setDash] = useState("");
   const home = view === "home" || view === "chat";
@@ -156,6 +159,7 @@ export default function World({ view, onFlipTheme }: { view: ViewKey; onFlipThem
       setPicked(p);
       worldBus.publish(p ? { kind: p.kind, id: p.id } : null);
     });
+    e.screenFocusHandler((on) => setScreenFocus(on));
     const l = lensOf(view);
     e.look(l.x, l.z, l.zoom, "cluster", true);
     engine.current = e;
@@ -167,6 +171,30 @@ export default function World({ view, onFlipTheme }: { view: ViewKey; onFlipThem
   // Coding switched off, the coding agents are not in the world: no robot,
   // no run, no terminal session on a machine's screen.
   const coding = useFeatures()?.coding !== false;
+  const [fleetOverview, setFleetOverview] = useState<FleetOverview | null>(null);
+  useEffect(() => {
+    if (!coding) { setFleetOverview(null); return; }
+    let alive = true;
+    const load = () => {
+      FetchFleetOverview()
+        .then((res) => { if (alive) setFleetOverview((res as unknown as FleetOverview) ?? null); })
+        .catch(() => {});
+    };
+    load();
+    let debounce = 0;
+    const soon = () => {
+      window.clearTimeout(debounce);
+      debounce = window.setTimeout(load, 350);
+    };
+    const timer = window.setInterval(load, 3000);
+    const offs = ["cli:run", "cc:activity", "cli:activity", "fleet:updated", "tool:approval", "tool:approval:resolved", "hive:task", "agent:update"].map((ev) => EventsOn(ev, soon));
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+      window.clearTimeout(debounce);
+      offs.forEach((off) => typeof off === "function" && off());
+    };
+  }, [coding]);
   const data: WorldData = useMemo(() => ({
     hive, bees, attention, agenda: slow.agenda,
     dashboards: slow.dashboards, skills: slow.skills, mcp: slow.mcp, desktop: slow.desktop,
@@ -175,7 +203,8 @@ export default function World({ view, onFlipTheme }: { view: ViewKey; onFlipThem
     runs: coding ? runs : [],
     linked: coding ? linked : linked.map((a) => ({ ...a, clis: [], activity: null, cliActivity: undefined })),
     hosts: coding || !topo.hosts ? topo.hosts : topo.hosts.map((h) => ({ ...h, agents: h.agents.filter((a) => a.kind !== "cli") })),
-  }), [hive, runs, bees, linked, topo, attention, slow, meter, busy, coding]);
+    fleet: coding ? fleetOverview : null,
+  }), [hive, runs, bees, linked, topo, attention, slow, meter, busy, coding, fleetOverview]);
   useEffect(() => { engine.current?.update(data); }, [data]);
   const day = useDaylight();
   useEffect(() => { engine.current?.setNight(!day); }, [day]);
@@ -219,21 +248,35 @@ export default function World({ view, onFlipTheme }: { view: ViewKey; onFlipThem
   const close = () => { setPicked(null); engine.current?.select(null); worldBus.publish(null); };
   const [inspectorFull, setInspectorFull] = useState(false);
   useEffect(() => { setInspectorFull(false); }, [picked?.kind, picked?.id]);
+  const hudOn = holo && !screenFocus;
   return (
-    <div className="wl-root">
+    <div className={`wl-root${screenFocus ? " screen-focus" : ""}`}>
       <div ref={host} className="wl-host" />
       {/* The leader to the open card; none when no card is open. */}
       <svg className="wl-lead" style={{ display: picked ? "" : "none" }}><line ref={line} /></svg>
+      {screenFocus && (
+        <button
+          type="button"
+          className="wl-holo wl-screen-exit"
+          data-testid="screen-focus-exit"
+          onClick={() => engine.current?.exitScreenFocus(true)}
+        >
+          <XIcon size={13} />
+          <span>{t("Exit screen view")}</span>
+          <kbd>Esc</kbd>
+        </button>
+      )}
       <div className="wl-cam">
         <button title={t("Zoom in")} onClick={() => engine.current?.zoomBy(1.3)}><PlusIcon size={16} /></button>
         <button title={t("Zoom out")} onClick={() => engine.current?.zoomBy(1 / 1.3)}><MinusIcon size={16} /></button>
         <button title={t("Turn left")} onClick={() => engine.current?.rotateBy(-Math.PI / 8)}><RotateCcwIcon size={15} /></button>
         <button title={t("Turn right")} onClick={() => engine.current?.rotateBy(Math.PI / 8)}><RotateCwIcon size={15} /></button>
-        <button title={t("Back to this view")} onClick={() => engine.current?.home()}><HomeIcon size={15} /></button>
+        <button title={t("Back to this view")} onClick={() => { engine.current?.exitScreenFocus(false); engine.current?.home(); }}><HomeIcon size={15} /></button>
         <span className="wl-cam-sep" />
         <button title={t("Reset to the default view")} onClick={() => {
           // The whole cluster, from the usual corner, nothing selected.
           const l = lensOf("home", byHost);
+          engine.current?.exitScreenFocus(false);
           engine.current?.select(null);
           setPicked(null);
           worldBus.publish(null);
@@ -248,9 +291,19 @@ export default function World({ view, onFlipTheme }: { view: ViewKey; onFlipThem
         )}
       </div>
       <div className="wl-corner">
-        <Hud view={view} data={data} on={holo} />
+        <Hud view={view} data={data} on={hudOn} />
+        <DecisionsCard
+          data={data}
+          on={hudOn}
+          onNavigate={(to) => window.dispatchEvent(new CustomEvent("superleo:window", { detail: to }))}
+        />
       </div>
-      <StatsHud hive={hive} runs={runs} on={holo} />
+      <LiveWorkCard
+        data={data}
+        on={hudOn}
+        onNavigate={(to) => window.dispatchEvent(new CustomEvent("superleo:window", { detail: to }))}
+      />
+      <StatsHud data={data} on={hudOn} />
       <div ref={card} className={`wl-callout${inspectorFull ? " wl-callout-full" : ""}`} style={{ display: picked ? "" : "none" }}>
         {picked && <Inspector key={picked.kind + ":" + picked.id} picked={picked} data={data} onClose={close} full={inspectorFull} setFull={setInspectorFull} openDash={setDash} open={(to, full) => { if (full) window.dispatchEvent(new CustomEvent("superleo:window", { detail: to })); else navigate(to); }} />}
       </div>
@@ -273,39 +326,36 @@ function Hud({ data, on }: { view: ViewKey; data: WorldData; on: boolean }) {
   const hist = useRef<number[]>([]);
   const last = useRef(-1);
   const tt = data.meter.total;
+  const fl = summarizeFleet(data);
   // On a subscription the CLI spends the tokens, not this app: show the plan.
   const usage = useEngineUsage();
   const plan = usage.mode === "subscription" && !!usage.cli;
   const win = usage.windows ?? [];
   const resets = (w?: { resetsAt?: number }) => w?.resetsAt ? new Date(w.resetsAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) : "";
   useEffect(() => {
-    if (last.current > 0) { hist.current.push(Math.max(0, tt.tokens - last.current)); if (hist.current.length > 90) hist.current.shift(); }
-    last.current = tt.tokens;
-  }, [tt.tokens]);
-  const run = data.hive.tasks.filter((x) => x.state === "running");
+    if (last.current > 0) { hist.current.push(Math.max(0, fl.totalTokens - last.current)); if (hist.current.length > 90) hist.current.shift(); }
+    last.current = fl.totalTokens;
+  }, [fl.totalTokens]);
   const fmt = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n)));
   const workers = useWorkers();
   const live = workers.up;
-  const needs = data.attention.filter((a) => a.level === "needs").length;
   const pts = hist.current;
   const max = Math.max(1, ...pts);
   const W = 260, H = 40;
   const line = pts.map((v, i) => `${(i / Math.max(1, pts.length - 1)) * W},${H - 2 - (v / max) * (H - 6)}`).join(" ");
-  const members = [...data.meter.members].sort((a, b) => b.tokens - a.tokens).slice(0, 6);
-  const topTokens = Math.max(1, ...members.map((m) => m.tokens));
-  const short = (n: string) => n.replace(/^superleo-worker-/, "w").replace(/^superleo-/, "");
+  const topTokens = Math.max(1, ...fl.agentRows.map((m) => m.tokens));
   return (
     <div className={`wl-holo tl wl-hive${open ? " open" : ""}${on ? "" : " off"}`} aria-hidden={!on}>
       <button className="wh-hive-top" onClick={toggle} aria-expanded={open} title={t(open ? "Fold" : "Show the figures")}>
         {plan ? (
           <div className="wh-fig big main">
-            <b><i className={tt.tokPerSec > 0.5 ? "wh-dot on" : "wh-dot"} />{win[0] ? `${Math.round(win[0].percent)}%` : usage.cli === "claude" && !usage.remote ? fmt(usage.tokens ?? 0) : "—"}</b>
+            <b><i className={fl.anyWorking || tt.tokPerSec > 0.5 ? "wh-dot on" : "wh-dot"} />{win[0] ? `${Math.round(win[0].percent)}%` : usage.cli === "claude" && !usage.remote ? fmt(usage.tokens ?? 0) : fmt(fl.totalTokens)}</b>
             <span>{t(`${usage.cli} plan`)}{win[0] ? ` · ${t(win[0].label)}` : usage.cli === "claude" && !usage.remote ? ` · ${t("tokens today")}` : ""}</span>
           </div>
         ) : (
           <div className="wh-fig big main">
-            <b><i className={tt.tokPerSec > 0.5 ? "wh-dot on" : "wh-dot"} />{fmt(tt.tokens)}</b>
-            <span>{t("hive tokens")}</span>
+            <b><i className={fl.anyWorking || tt.tokPerSec > 0.5 ? "wh-dot on" : "wh-dot"} />{fmt(fl.totalTokens)}</b>
+            <span>{t("fleet tokens")}</span>
           </div>
         )}
         <ChevronDownIcon size={14} className="wh-hive-chev" />
@@ -313,32 +363,34 @@ function Hud({ data, on }: { view: ViewKey; data: WorldData; on: boolean }) {
       <div className="wh-row">
         {plan && win[1]
           ? <div className="wh-fig"><b>{Math.round(win[1].percent)}%</b><span>{t(win[1].label)}</span></div>
-          : plan ? null : <div className="wh-fig"><b>{Math.round(tt.tokPerSec)}</b><span>tok/s</span></div>}
+          : plan ? null : <div className="wh-fig"><b>{tt.tokPerSec > 0.5 ? Math.round(tt.tokPerSec) : fl.activeTasks}</b><span>{tt.tokPerSec > 0.5 ? "tok/s" : t("active tasks")}</span></div>}
         {plan && resets(win[0]) && <div className="wh-fig"><b>{resets(win[0])}</b><span>{t("resets")}</span></div>}
-        {plan && tt.tokens > 0 && <div className="wh-fig"><b>{fmt(tt.tokens)}</b><span>{t("hive tokens")}</span></div>}
+        {plan && fl.totalTokens > 0 && <div className="wh-fig"><b>{fmt(fl.totalTokens)}</b><span>{t("fleet tokens")}</span></div>}
         <div className={`wh-fig${live < workers.list.length ? " bad" : ""}`}><b>{live}/{workers.list.length}</b><span>{t("workers")}</span></div>
-        {needs > 0 && <div className="wh-fig bad"><b>{needs}</b><span>{t("need you")}</span></div>}
       </div>
       {open && (
         <>
           <div className="wh-grid">
-            <div className="wh-fig"><b>{fmt(tt.calls)}</b><span>{t("tool calls")}</span></div>
-            <div className="wh-fig"><b>{tt.rounds}</b><span>{t("rounds")}</span></div>
-            <div className="wh-fig"><b>{run.length}</b><span>{t("orders out")}</span></div>
-            <div className={`wh-fig${tt.fails ? " bad" : ""}`}><b>{tt.fails}</b><span>{t("failures")}</span></div>
+            <div className="wh-fig"><b>{fmt(fl.totalToolCalls)}</b><span>{t("tool calls")}</span></div>
+            <div className="wh-fig"><b>{fl.activeTasks}</b><span>{t("active tasks")}</span></div>
+            <div className="wh-fig"><b>{fl.codingSessions}</b><span>{t("coding sessions")}</span></div>
+            <div className={`wh-fig${fl.failedToday ? " bad" : ""}`}><b>{fl.failedToday}</b><span>{t("failures")}</span></div>
           </div>
           <svg className="wh-spark" viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none">
             {pts.length > 1 && <polyline points={`0,${H} ${line} ${W},${H}`} className="fill" />}
             {pts.length > 1 && <polyline points={line} className="stroke" />}
           </svg>
-          <div className="wh-cap"><span>{pts.length > 1 ? t("tokens, lately") : t("tokens, lately — the line starts with the next work")}</span>{pts.length > 1 && <span>{t("peak")} {fmt(max)}</span>}</div>
+          <div className="wh-cap"><span>{pts.length > 1 ? t("tokens, lately") : t("all agents")}</span>{pts.length > 1 && <span>{t("peak")} {fmt(max)}</span>}</div>
           <ul className="wh-who">
-            {members.map((m) => (
-              <li key={m.name}>
-                <i className={m.live ? "on" : ""} />
-                <span>{short(m.name)}</span>
-                <span className="bar"><span style={{ width: `${Math.max(2, (m.tokens / topTokens) * 100)}%` }} /></span>
-                <b>{fmt(m.tokens)}</b>
+            {fl.agentRows.map((m) => (
+              <li key={m.key} className="wh-who-click" onClick={() => focusInWorld(m.focusKind, m.focusId)} title={m.sub || m.name}>
+                <i className={m.limited ? "lim" : m.live ? "on" : ""} />
+                <span className="wh-who-name">
+                  <span>{m.name}</span>
+                  {m.sub && <small className={m.limited ? "lim" : ""}>{m.sub}</small>}
+                </span>
+                <span className="bar"><span style={{ width: `${Math.max(4, (m.tokens / topTokens) * 100)}%` }} /></span>
+                <b>{m.tokens > 0 ? fmt(m.tokens) : m.live ? "live" : "—"}</b>
               </li>
             ))}
           </ul>

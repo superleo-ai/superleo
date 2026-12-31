@@ -1,11 +1,12 @@
 import type React from "react";
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeftIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { AskIn, ConversationThread, DeleteChatSession, FollowUpCLIRun, ReplyToCodingSession, SendChat, StartCLIRun } from "../../wailsjs/go/app/App";
+import { ArrowLeftIcon, ArrowRightLeftIcon, ArrowUpIcon, PlusIcon, Trash2Icon } from "lucide-react";
+import { AskIn, CLIRunDetail, ConversationThread, DeleteChatSession, FollowUpCLIRun, ReplyToCodingSession, SendChat, StartCLIRun } from "../../wailsjs/go/app/App";
 import { app, backend } from "../../wailsjs/go/models";
 import { EventsOn } from "../../wailsjs/runtime";
 import { Response } from "@/components/ai-elements/response";
 import { SentMessage } from "../components/SentFiles";
+import HandoffPanel from "../components/HandoffPanel";
 import { useI18n } from "../lib/i18n";
 import { useImeGuard } from "../lib/ime";
 import { visibleAnswer, withoutCallNotes } from "../lib/format";
@@ -43,27 +44,77 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
   const ime = useImeGuard();
   const [th, setTh] = useState<app.ConversationThread | null>(null);
   const [error, setError] = useState("");
+  const [statusNote, setStatusNote] = useState("");
   const [text, setText] = useState("");
   // What was just said, until the saved thread has it.
   const [pending, setPending] = useState("");
   const [busy, setBusy] = useState(false);
   const [streamed, setStreamed] = useState("");
+  const [liveThought, setLiveThought] = useState("");
+  const [liveTools, setLiveTools] = useState<string[]>([]);
   const [fresh, setFresh] = useState(false);
   const [confirm, setConfirm] = useState(false);
+  const [handoffOpen, setHandoffOpen] = useState(false);
   const live = useRef("");
+  const liveRun = useRef("");
   const raw = useRef("");
+  const inFlight = useRef(false);
   const stick = useStickToBottom<HTMLDivElement>();
   const c = th?.conversation;
 
-  const load = useCallback(() => ConversationThread(id).then((x) => { setTh(x); setError(""); return x; })
-    .catch((e) => { setError(String(e?.message ?? e)); return null; }), [id]);
-  useEffect(() => { void load(); }, [load]);
+  const load = useCallback(() => {
+    if (inFlight.current) return Promise.resolve(null);
+    inFlight.current = true;
+    return ConversationThread(id)
+      .then((x) => { setTh(x); setError(""); return x; })
+      .catch((e) => { setError(String(e?.message ?? e)); return null; })
+      .finally(() => { inFlight.current = false; });
+  }, [id]);
+  useEffect(() => {
+    liveRun.current = "";
+    raw.current = "";
+    setStreamed("");
+    setLiveThought("");
+    setLiveTools([]);
+    setStatusNote("");
+    void load();
+  }, [load]);
 
   const settle = useCallback(() => {
-    live.current = ""; raw.current = ""; setStreamed(""); setPending(""); setBusy(false);
+    live.current = "";
+    liveRun.current = "";
+    raw.current = "";
+    setStreamed("");
+    setLiveThought("");
+    setLiveTools([]);
+    setPending("");
+    setBusy(false);
   }, []);
 
-  // The queen answers on the chat events of the request; the words stream in.
+  const applyCLIEvent = useCallback((e: any) => {
+    if (!e) return;
+    const kind = String(e.kind ?? "");
+    if (kind === "delta" && e.text) {
+      raw.current += String(e.text);
+      setStreamed(raw.current);
+    } else if (kind === "text" && e.text) {
+      const txt = String(e.text);
+      if (txt && txt !== raw.current) {
+        raw.current = txt;
+        setStreamed(txt);
+      }
+    } else if (kind === "thought" && e.text) {
+      const thText = String(e.text);
+      setLiveThought((cur) => (cur ? cur + thText : thText));
+    } else if (kind === "tool" && e.tool) {
+      const detail = e.detail ? " " + String(e.detail).replace(/\s+/g, " ").trim().slice(0, 80) : "";
+      const line = `${String(e.tool)}${detail}`;
+      setLiveTools((cur) => [...cur.slice(-30), line]);
+    }
+  }, []);
+
+  // The queen answers on the chat events of the request; coding runs stream
+  // live cli:event payloads word-by-word and tool-by-tool.
   useEffect(() => {
     const offs = [
       EventsOn("chat:event", (p: any) => {
@@ -74,27 +125,74 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
       EventsOn("chat:done", (p: any) => { if (live.current && p?.requestId === live.current) load().then(settle); else if (c?.kind === "queen") void load(); }),
       EventsOn("chat:error", (p: any) => { if (live.current && p?.requestId === live.current) { setError(String(p.error ?? "")); settle(); } }),
       EventsOn("chat:cancelled", (p: any) => { if (live.current && p?.requestId === live.current) settle(); }),
+      EventsOn("cli:event", (p: any) => {
+        if (c?.kind !== "coding" || c?.source !== "superleo" || !p?.event) return;
+        const matchRun = liveRun.current && p.run === liveRun.current;
+        const matchThread = c.session && p.thread === c.session;
+        if (!matchRun && !matchThread) return;
+        if (p.run && !liveRun.current) liveRun.current = String(p.run);
+        applyCLIEvent(p.event);
+      }),
+      EventsOn("cli:run", (r: any) => {
+        if (c?.kind !== "coding" || c?.source !== "superleo" || !r) return;
+        const matchRun = liveRun.current && r.id === liveRun.current;
+        const matchThread = c.session && r.thread === c.session;
+        if (!matchRun && !matchThread) return;
+        if (r.state === "running") {
+          if (r.id) liveRun.current = String(r.id);
+          return;
+        }
+        void load().then(() => { settle(); onChanged(); });
+      }),
     ];
     return () => offs.forEach((f) => typeof f === "function" && f());
-  }, [load, settle, c?.kind]);
+  }, [load, settle, applyCLIEvent, onChanged, c?.kind, c?.source, c?.session]);
 
-  // A coding run or a terminal session answers on its own time: read the
-  // thread again until it stops working.
+  // If we opened an already-running SuperLeo coding run, seed live tools/text
+  // emitted before this view mounted.
+  useEffect(() => {
+    if (c?.kind !== "coding" || c?.source !== "superleo" || c?.state !== "running" || !c?.run) return;
+    liveRun.current = c.run;
+    CLIRunDetail(c.run).then((d: any) => {
+      if (!d || !Array.isArray(d.events)) return;
+      if (raw.current || liveTools.length > 0) return;
+      d.events.forEach(applyCLIEvent);
+    }).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [c?.kind, c?.source, c?.state, c?.run]);
+
+  // A terminal coding session streams its live JSONL transcript on disk: poll
+  // every 1.5s while open so you can watch Air's Claude work in real time and
+  // immediately see replies appear. SuperLeo runs also keep a light fallback
+  // poll while running.
   const waiting = busy && (c?.kind === "coding");
   const running = c?.state === "running";
+  const isTerminal = c?.kind === "coding" && c?.source === "terminal";
   useEffect(() => {
-    if (!waiting && !running) return;
+    if (!waiting && !running && !isTerminal) return;
     let polls = 0;
+    const intervalMs = isTerminal ? 1500 : 3000;
     const h = window.setInterval(async () => {
       polls++;
       const x = await load();
-      const done = x && x.conversation.state !== "running";
-      // A terminal reply shows in its log when the agent writes; give it a minute.
-      if (done && (x.conversation.source !== "terminal" || polls >= 20)) { settle(); onChanged(); }
+      if (!x) return;
+      if (isTerminal) {
+        if (waiting && (x.turns?.length ?? 0) > (th?.turns?.length ?? 0)) {
+          setPending("");
+          setBusy(false);
+          setStatusNote("");
+          onChanged();
+        } else if (waiting && polls >= 30) {
+          setBusy(false);
+        }
+        return;
+      }
+      const done = x.conversation.state !== "running";
+      if (done) { settle(); onChanged(); }
       else if (polls >= 80) settle();
-    }, 3000);
+    }, intervalMs);
     return () => window.clearInterval(h);
-  }, [waiting, running, load, settle, onChanged]);
+  }, [waiting, running, isTerminal, load, settle, onChanged, th?.turns?.length]);
 
   const send = async () => {
     const s = text.trim();
@@ -103,9 +201,11 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
     setPending(s);
     setBusy(true);
     setError("");
+    setStatusNote("");
     try {
       if (fresh || (c.kind === "coding" && !c.replyable && c.source !== "terminal")) {
-        const agent = (c.source === "terminal" && c.machine ? `${c.agent}.${c.machine}` : c.agent) ?? "";
+        const baseAgent = c.agent ?? c.name ?? "";
+        const agent = c.machine && baseAgent && !baseAgent.endsWith("." + c.machine) ? `${baseAgent}.${c.machine}` : baseAgent;
         const run = await StartCLIRun(agent, s, c.cwd ?? "", "", true);
         settle();
         onChanged();
@@ -124,10 +224,21 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
           break;
         }
         case "coding":
-          if (c.source === "terminal") await ReplyToCodingSession(c.machine ?? "", c.agent ?? c.name ?? "", c.session, s);
-          else await FollowUpCLIRun(c.run!, s);
+          if (c.source === "terminal") {
+            const d: any = await ReplyToCodingSession(c.machine ?? "", c.agent ?? c.name ?? "", c.session, s);
+            if (d?.note) setStatusNote(String(d.note));
+            else if (d?.via === "queued") setStatusNote(t("Queued for next turn"));
+            await load();
+            return; // terminal poll watches for the reply in the live log
+          }
+          raw.current = "";
+          setStreamed("");
+          setLiveThought("");
+          setLiveTools([]);
+          const nextRun: any = await FollowUpCLIRun(c.run!, s);
+          if (nextRun?.id) liveRun.current = String(nextRun.id);
           await load();
-          return; // polled until it is done
+          return; // cli:event streams it live until cli:run finishes
       }
       settle();
       onChanged();
@@ -158,14 +269,50 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
         {!embedded && <button className="cv2-back" onClick={onBack} title={t("Back")} aria-label={t("Back")}><ArrowLeftIcon size={17} /></button>}
         <div>
           <b>{who.name(c!)}{c!.machine ? <i> · {bare(c!.machine)}</i> : null}</b>
-          <small>{who.kind(c!)}{c!.title && c!.session !== queenSession() ? ` · ${withoutCallNotes(c!.title)}` : ""}</small>
+          <small>
+            {who.kind(c!)}{(() => {
+              if (!c!.title || c!.session === queenSession()) return "";
+              const cleaned = withoutCallNotes(c!.title).trim();
+              const ho = cleaned.match(/^You are taking over a coding session handed off from\s+([^\s.,]+)/i);
+              return ` · ${ho ? t("Handed off from {agent}", { agent: ho[1] }) : cleaned}`;
+            })()}
+            {(isTerminal || running) && (
+              <span className={`cv2-live-badge${running ? " work" : ""}`}>
+                <i />{running ? t("Working…") : t("Watching live")}
+              </span>
+            )}
+          </small>
         </div>
+        {c?.kind === "coding" && (
+          <button
+            type="button"
+            className="cv2-handoff-btn"
+            onClick={() => setHandoffOpen((v) => !v)}
+            title={t("Hand off session")}
+            data-testid="conv-handoff-btn"
+          >
+            <ArrowRightLeftIcon size={12} />
+            <span>{t("Hand off")}</span>
+          </button>
+        )}
         {canDelete && (
           <button className={`cv2-del${confirm ? " arm" : ""}`} onClick={del} title={confirm ? t("Delete this conversation?") : t("Delete")} aria-label={t("Delete")}>
             <Trash2Icon size={15} />{confirm && <span>{t("Delete")}</span>}
           </button>
         )}
       </header>
+      {handoffOpen && c?.kind === "coding" && (
+        <HandoffPanel
+          sourceId={c.id}
+          sourceAgent={c.machine && c.agent && !c.agent.endsWith("." + c.machine) ? `${c.agent}.${c.machine}` : (c.agent ?? c.name ?? "")}
+          onClose={() => setHandoffOpen(false)}
+          onDone={(res) => {
+            setHandoffOpen(false);
+            onChanged();
+            if (res.conversationId) onOpen(res.conversationId);
+          }}
+        />
+      )}
       <div className="cv2-msgs" ref={stick.ref} onScroll={stick.onScroll}>
         {turns.length === 0 && !pending && <div className="dk-empty">{t("No messages")}</div>}
         {turns.map((m: backend.ChatTurn, i: number) => {
@@ -176,9 +323,12 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
             <Fragment key={i}>{day}
               <div className={m.kind === "error" ? "dk-q bad" : "dk-q"}>
                 {m.steps && m.steps.length > 0 && (
-                  <details className="cv2-steps"><summary>{t("Steps")} · {m.steps.length}</summary>{m.steps.map((s, n) => <div key={n}>{s}</div>)}</details>
+                  <details className="cv2-steps" open={!m.content && i === turns.length - 1}>
+                    <summary>{t("Steps")} · {m.steps.length}</summary>
+                    {m.steps.map((s, n) => <div key={n}>{s}</div>)}
+                  </details>
                 )}
-                {m.kind === "error" ? <span>{m.content}</span> : <Response>{withoutCallNotes(m.content)}</Response>}
+                {m.content ? (m.kind === "error" ? <span>{m.content}</span> : <Response>{withoutCallNotes(m.content)}</Response>) : null}
               </div>
             </Fragment>
           );
@@ -186,14 +336,34 @@ export function Thread({ id, onBack, onOpen, onChanged, embedded, lead }: {
         {pending && !turns.slice(-2).some((m: backend.ChatTurn) => m.role === "user" && m.content.trim() === pending) && (
           <div className="dk-u"><SentMessage content={pending} /></div>
         )}
-        {streamed && <div className="dk-q"><Response>{streamed}</Response></div>}
-        {(busy || running) && !streamed && <div className="dk-q"><span className="dk-thinking">{c!.kind === "coding" ? t("Working…") : t("Thinking…")}</span></div>}
+        {(liveTools.length > 0 || liveThought || streamed) && (
+          <div className="dk-q cv2-streaming">
+            {liveTools.length > 0 && (
+              <details className="cv2-steps" open>
+                <summary>{t("Steps")} · {liveTools.length}</summary>
+                {liveTools.map((s, n) => <div key={n}>{s}</div>)}
+              </details>
+            )}
+            {liveThought && (
+              <details className="cv2-steps">
+                <summary>{t("Thinking…")}</summary>
+                <div className="cv2-thought">{liveThought.slice(-1600)}</div>
+              </details>
+            )}
+            {streamed && <Response>{streamed}</Response>}
+          </div>
+        )}
+        {(busy || running) && !streamed && liveTools.length === 0 && <div className="dk-q"><span className="dk-thinking">{c!.kind === "coding" ? t("Working…") : t("Thinking…")}</span></div>}
+        {statusNote && <div className="cv2-status-note">{statusNote}</div>}
         {error && <div className="dk-err" role="alert">{error}</div>}
       </div>
       {startNew && !fresh && (
         <div className="cv2-readonly">
-          <span>{c!.why || t("Read only")}</span>
-          <button onClick={() => setFresh(true)} data-testid="conv-start-new"><PlusIcon size={14} /> {t("Start new")}</button>
+          <span className={running ? "cv2-ro-live" : ""}>
+            {running && <i />}
+            {c!.why === "the last turn is still running" ? t("Working on current turn…") : (c!.why || t("Read only"))}
+          </span>
+          <button onClick={() => setFresh(true)} data-testid="conv-start-new"><PlusIcon size={13} /> {t("Start new")}</button>
         </div>
       )}
       {(canReply || (startNew && fresh)) && (

@@ -1,0 +1,130 @@
+/* Subscription tier & 5h/weekly quota / active rate-limit banner for coding CLIs. */
+.cpb {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(22, 32, 43, 0.1);
+  background: #f6f8fb;
+  color: #16202b;
+  font: 12px/1.35 Geist, system-ui, sans-serif;
+}
+.cpb.compact {
+  padding: 6px 10px;
+}
+.cpb-limited {
+  border-color: rgba(217, 119, 6, 0.38);
+  background: linear-gradient(180deg, #fffbeb 0%, #fef3c7 100%);
+  color: #78350f;
+}
+.cpb-top, .cpb-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.cpb-ico {
+  color: #d97706;
+  flex: none;
+}
+.cpb-plan {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 99px;
+  font: 600 10.5px "Geist Mono", ui-monospace, monospace;
+  letter-spacing: 0.02em;
+  background: rgba(22, 32, 43, 0.08);
+  color: #16202b;
+}
+.cpb-limited .cpb-plan {
+  background: rgba(217, 119, 6, 0.16);
+  color: #92400e;
+}
+.cpb-state {
+  font-weight: 600;
+  color: #b45309;
+}
+.cpb-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font: 500 11.5px/1.35 "Geist Mono", ui-monospace, monospace;
+  color: #92400e;
+}
+.cpb-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 2px;
+}
+.cpb-win {
+  display: grid;
+  grid-template-columns: 32px 1fr 34px;
+  align-items: center;
+  gap: 6px;
+  font: 500 11px "Geist Mono", ui-monospace, monospace;
+}
+.cpb-win em {
+  font-style: normal;
+  text-align: right;
+}
+.cpb-track {
+  height: 5px;
+  border-radius: 99px;
+  background: rgba(120, 53, 15, 0.12);
+  overflow: hidden;
+}
+.cpb-track i {
+  display: block;
+  height: 100%;
+  border-radius: 99px;
+  background: #2f6bff;
+}
+.cpb-track i.warm {
+  background: #d97706;
+}
+.cpb-track i.hot {
+  background: #dc2626;
+}
+.cpb-chip {
+  font: 500 11px "Geist Mono", ui-monospace, monospace;
+  color: #5f6d77;
+}
+.cpb-chip b {
+  color: #16202b;
+}
+
+:root[data-theme="dark"] .cpb {
+  background: #1f2a35;
+  border-color: rgba(232, 237, 242, 0.12);
+  color: #e8edf2;
+}
+:root[data-theme="dark"] .cpb-plan {
+  background: rgba(232, 237, 242, 0.12);
+  color: #e8edf2;
+}
+:root[data-theme="dark"] .cpb-chip {
+  color: #9aa8b4;
+}
+:root[data-theme="dark"] .cpb-chip b {
+  color: #e8edf2;
+}
+:root[data-theme="dark"] .cpb-limited {
+  background: rgba(217, 119, 6, 0.16);
+  border-color: rgba(245, 158, 11, 0.42);
+  color: #fde68a;
+}
+:root[data-theme="dark"] .cpb-limited .cpb-plan {
+  background: rgba(245, 158, 11, 0.24);
+  color: #fef3c7;
+}
+:root[data-theme="dark"] .cpb-state,
+:root[data-theme="dark"] .cpb-sub,
+:root[data-theme="dark"] .cpb-ico {
+  color: #fbbf24;
+}
+:root[data-theme="dark"] .cpb-track {
+  background: rgba(254, 243, 199, 0.16);
+}

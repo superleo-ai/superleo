@@ -27,6 +27,8 @@ export type NeedsYou = {
 
 const NEEDS_LABEL: Record<string, string> = {
   approval: "Approval required",
+  terminal: "Waiting in terminal",
+  limit: "Quota limit reached",
   bee: "Waiting for your reply",
   report: "From a bee",
   failed: "Task failed",
@@ -81,7 +83,7 @@ export default function NotificationCenter({
   const [open, setOpen] = useState(false);
   const { items, loading, loaded, error, reload, markAllRead, clear } = useNotificationList(open);
   const wrap = useRef<HTMLDivElement | null>(null);
-  const order = ["approval", "bee", "report", "failed", "run", "lost"];
+  const order = ["approval", "terminal", "limit", "bee", "report", "failed", "run", "lost"];
   const needItems = (needs?.items ?? [])
     .filter((i) => i.level === "needs" && i.kind !== "reminder")
     .sort((a, b) => (order.includes(a.kind) ? order.indexOf(a.kind) : 99) - (order.includes(b.kind) ? order.indexOf(b.kind) : 99));

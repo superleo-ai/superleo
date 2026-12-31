@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRightIcon, ChevronDownIcon, ChevronRightIcon, ChevronsDownUpIcon, ChevronsUpDownIcon, XIcon, Maximize2Icon, PlayIcon, PauseIcon, Trash2Icon, SquareIcon, SendIcon, RefreshCwIcon, SearchIcon, ZapIcon } from "lucide-react";
 import {
   CLIRunDetail, InstallMCPServer, InstallSkill, SearchMCPServers, SearchSkills,
@@ -14,7 +14,9 @@ import { PATHS, attentionPath, taskPath } from "../lib/routes";
 import { focusInWorld } from "./bus";
 import { useFolded } from "./fold";
 import Talk from "./Talk";
-import CLISessions from "./CLISessions";
+import CLISessions, { consumeCLIHandoff, openCLIHandoff, openCLISession, useCLIHandoffRequest } from "./CLISessions";
+import CLIPlanBanner from "../components/CLIPlanBanner";
+import HandoffPanel from "../components/HandoffPanel";
 import WorkerKitCard from "./WorkerKit";
 import MachineHost from "./MachineHost";
 import type { Picked } from "./engine";
@@ -163,12 +165,9 @@ export default function Inspector({ picked, data, onClose, open, openDash, full,
       if (Object.keys(term).length) rows.push(["Terminal sessions", `${tw} ${t("working")} · ${tq} ${t("waiting")}`]);
       body = (
         <>
-          <TermSessions clis={term} />
+          <TermSessions clis={term} host={host} />
           <MachineHost name={host} />
-          {clis.length > 0 && <NewRun clis={clis} host={host} onStart={(agent, prompt) => act("run", () => StartCLIRun(agent, prompt, "", "", true), "Run started")} busy={busy === "run"} />}
-          <ul className="wi-list">
-            {mine.slice(0, 5).map((r) => <RunLine key={r.id} run={r} onStop={() => act("stop" + r.id, () => CancelCLIRun(r.id), "Stopped")} />)}
-          </ul>
+          {clis.length > 0 && <HostCLIConsole clis={clis} host={host} activity={term} />}
           {(clis.length > 0 || mine.length > 0) && <button className="wl-go ghost" onClick={() => open(PATHS.coding, true)}>{t("All coding runs")}<ArrowRightIcon size={14} /></button>}
         </>
       );
@@ -184,12 +183,12 @@ export default function Inspector({ picked, data, onClose, open, openDash, full,
       rows.push(["On", host], ["Running", String(live.length)]);
       // Its own terminal sessions, on a machine or on a relay.
       const on = data.linked.find((x) => x.name === host) ?? data.hive.relays?.find((x) => x.name === host);
-      const mineTerm = on ? clisOf(on)[name] : undefined;
+      const mineTerm = on ? (clisOf(on)[name] as CLIActivity | undefined) : undefined;
       body = (
         <>
-          <TermSessions clis={mineTerm ? { [name]: mineTerm } : {}} />
+          {mineTerm?.source === "process" && <TermSessions clis={{ [name]: mineTerm }} host={host} />}
           {picked.kind === "cli"
-            ? <CLISessions agent={picked.id} placeholder={t("What should {name} do?", { name })} />
+            ? <CLICardConsole agent={picked.id} placeholder={t("What should {name} do?", { name })} />
             : <Talk who={{ kind: "agent", name }} placeholder={t("Talk to {name}…", { name })} />}
           {live.length > 0 && (
             <ul className="wi-list">
@@ -380,7 +379,7 @@ export default function Inspector({ picked, data, onClose, open, openDash, full,
     }
     default: {
       const it = data.attention.find((a) => (a.ref ?? "") === picked.id && a.kind === picked.kind);
-      const label: Record<string, string> = { approval: "Approval required", bee: "Waiting for your reply", report: "From a bee", failed: "Task failed", lost: "Worker offline", run: "Coding run failed" };
+      const label: Record<string, string> = { approval: "Approval required", terminal: "Waiting in terminal", limit: "Quota limit reached", bee: "Waiting for your reply", report: "From a bee", failed: "Task failed", lost: "Worker offline", run: "Coding run failed" };
       kind = label[picked.kind] ?? "Needs you";
       if (it?.kind === "report") rows.push(["Reports", String(it.updates ?? 1)]);
       if (it?.detail) rows.push([it.kind === "approval" ? "Command" : "Latest", it.detail]);
@@ -390,6 +389,16 @@ export default function Inspector({ picked, data, onClose, open, openDash, full,
             <button className="wl-go" disabled={!!busy} onClick={() => act("y", () => ResolveToolApproval(it.ref ?? "", true), "Allowed").then(onClose)}>{t("Allow once")}</button>
             <button className="wl-go ghost" disabled={!!busy} onClick={() => act("n", () => ResolveToolApproval(it.ref ?? "", false), "Denied").then(onClose)}>{t("Deny")}</button>
           </div>
+        );
+      } else if (it?.kind === "limit" && it.ref) {
+        body = (
+          <button className="wl-go" onClick={() => { openCLIHandoff(it.ref!); focusInWorld("cli", it.ref!); }}>{t("Hand off session")}<ArrowRightIcon size={14} /></button>
+        );
+      } else if (it?.kind === "terminal" && it.ref) {
+        const parts = it.ref.startsWith("term:") ? it.ref.slice(5).split("|") : [];
+        const targetAgent = parts.length >= 2 ? (parts[0] ? `${parts[1]}.${parts[0]}` : parts[1]) : it.ref;
+        body = (
+          <button className="wl-go" onClick={() => { openCLISession(targetAgent, it.ref!); focusInWorld("cli", targetAgent); }}>{t("Open live stream")}<ArrowRightIcon size={14} /></button>
         );
       } else if (it?.kind === "report" || it?.kind === "bee") {
         body = (
@@ -422,7 +431,7 @@ export default function Inspector({ picked, data, onClose, open, openDash, full,
     <aside className="wl-detail">
       <header>
         <div><em>{t(kind)}</em><b>{picked.title}</b></div>
-        {picked.kind !== "settings" && !full && <button title={t("Open full screen")} onClick={() => ["worker", "agent", "cli"].includes(picked.kind) ? setFull(true) : open(screen, true)}><Maximize2Icon size={14} /></button>}
+        {picked.kind !== "settings" && !full && <button title={t("Open full screen")} onClick={() => ["worker", "agent", "cli", "host", "machine"].includes(picked.kind) ? setFull(true) : open(screen, true)}><Maximize2Icon size={14} /></button>}
         <button title={t("Close")} onClick={() => full ? setFull(false) : onClose()}><XIcon size={15} /></button>
       </header>
       {rows.length > 0 && (
@@ -467,18 +476,71 @@ function FailedOrder({ id, open }: { id: string; open: () => void }) {
   );
 }
 
-/** Start a coding run on this machine: which CLI, and what to do. */
-function NewRun({ clis, host, onStart, busy }: { clis: string[]; host: string; onStart: (agent: string, prompt: string) => Promise<unknown>; busy: boolean }) {
-  const { t } = useI18n();
-  const [cli, setCli] = useState(clis[0]);
-  const [prompt, setPrompt] = useState("");
-  const agent = host === "core" ? cli : `${cli}.${host}`;
+/** Plan/rate-limit banner + inline HandoffPanel + live CLISessions console
+ *  used by both single CLI cards ("claude.air") and Host/Machine cards. */
+function CLICardConsole({ agent, placeholder }: { agent: string; placeholder: string }) {
+  const handoffSeq = useCLIHandoffRequest(agent);
+  const [handoffOpen, setHandoffOpen] = useState(false);
+  const prevAgent = useRef(agent);
+  useEffect(() => {
+    if (prevAgent.current !== agent) {
+      prevAgent.current = agent;
+      setHandoffOpen(consumeCLIHandoff(agent));
+      return;
+    }
+    if (consumeCLIHandoff(agent)) setHandoffOpen(true);
+  }, [agent, handoffSeq]);
   return (
-    <form className="wi-run" onSubmit={(e) => { e.preventDefault(); if (prompt.trim()) void onStart(agent, prompt.trim()).then(() => setPrompt("")); }}>
-      <div className="wi-clis">{clis.slice(0, 6).map((c) => <button type="button" key={c} className={c === cli ? "on" : ""} onClick={() => setCli(c)}>{c}</button>)}</div>
-      <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} placeholder={t("What should {cli} do here?", { cli })} />
-      <button className="wl-go" type="submit" disabled={busy || !prompt.trim()}>{t("Start run")}<PlayIcon size={13} /></button>
-    </form>
+    <>
+      <CLIPlanBanner agent={agent} onHandoff={() => setHandoffOpen((v) => !v)} />
+      {handoffOpen && (
+        <HandoffPanel
+          sourceAgent={agent}
+          onClose={() => setHandoffOpen(false)}
+          onDone={(res) => {
+            setHandoffOpen(false);
+            if (res.conversationId) {
+              openCLISession(agent, res.conversationId);
+            }
+          }}
+        />
+      )}
+      <CLISessions agent={agent} placeholder={placeholder} />
+    </>
+  );
+}
+
+/** Interactive coding CLI console embedded directly inside a Host or Machine
+ *  card: pick a CLI on that machine, watch its live terminal sessions and
+ *  SuperLeo runs, click any session to read live output & reply, or type right
+ *  below to stream a fresh run in real time. */
+function HostCLIConsole({ clis, host, activity }: { clis: string[]; host: string; activity: Record<string, CCActivity> }) {
+  const { t } = useI18n();
+  const preferred = clis.find((c) => (activity[c]?.working ?? 0) > 0 || (activity[c]?.waiting ?? 0) > 0) ?? clis[0];
+  const [cli, setCli] = useState(preferred);
+  useEffect(() => {
+    if (!clis.includes(cli)) setCli(preferred);
+  }, [clis, cli, preferred]);
+  const activeCli = clis.includes(cli) ? cli : preferred;
+  const agent = host === "core" ? activeCli : `${activeCli}.${host}`;
+  return (
+    <div className="wi-host-console" data-testid="host-cli-console">
+      <div className="wi-clis">
+        {clis.slice(0, 6).map((c) => {
+          const act = activity[c];
+          const live = (act?.working ?? 0) > 0;
+          const wait = (act?.waiting ?? 0) > 0;
+          return (
+            <button type="button" key={c} className={c === activeCli ? "on" : ""} onClick={() => setCli(c)}>
+              <i className={`wi-dot ${live ? "running" : wait ? "waiting" : ""}`} />
+              <span>{c}</span>
+              {live && <small>{act!.working}</small>}
+            </button>
+          );
+        })}
+      </div>
+      <CLICardConsole agent={agent} placeholder={t("What should {cli} do here?", { cli: activeCli })} />
+    </div>
   );
 }
 
@@ -583,9 +645,9 @@ function McpShop({ servers }: { servers: WorldData["mcp"] }) {
 }
 
 /** The sessions people run in a machine's terminals, by coding CLI: each by
- *  its project, what it is on, and since when. Only what the machine sent —
- *  never a prompt. */
-function TermSessions({ clis }: { clis: Record<string, CCActivity> }) {
+ *  its project, what it is on, and since when. Clicking a hook/discovered
+ *  session opens its live transcript right in the card. */
+function TermSessions({ clis, host }: { clis: Record<string, CCActivity>; host?: string }) {
   const { t } = useI18n();
   const order = Object.keys(clis).filter((c) => clis[c]?.sessions?.length)
     .sort((x, y) => (clis[y].working + clis[y].waiting) - (clis[x].working + clis[x].waiting) || x.localeCompare(y));
@@ -599,12 +661,20 @@ function TermSessions({ clis }: { clis: Record<string, CCActivity> }) {
       <p className="wi-cap">{t("Terminal sessions")}</p>
       {order.map((c) => {
         const act = clis[c] as CLIActivity;
+        const readable = act.source !== "process";
+        const machine = !host || host === "core" ? "" : host;
+        const agent = machine ? `${c}.${machine}` : c;
         return (
           <div key={c} className="wi-cc-cli">
             <p className="wi-cc-name">{c}{act.source === "process" && <em>{t("by its processes")}</em>}</p>
             <ul className="wi-list">
               {act.sessions.slice(0, 8).map((s) => (
-                <li key={s.id} title={s.tools ? t("{count} tool calls", { count: s.tools }) : undefined}>
+                <li
+                  key={s.id}
+                  className={readable ? "wi-cc-openable" : undefined}
+                  title={readable ? t("Click a session to watch & reply") : (s.tools ? t("{count} tool calls", { count: s.tools }) : undefined)}
+                  onClick={readable ? () => openCLISession(agent, `term:${machine}|${c}|${s.id}`) : undefined}
+                >
                   <i className={`wi-dot ${s.state === "working" ? "running" : s.state === "waiting" ? "waiting" : ""}`} />
                   {sessionLine(s, c)}
                   <em>{t("since {time}", { time: since(s.since) })}</em>
@@ -651,7 +721,7 @@ const roleLabel = (r?: string) => (r === "queen" ? "queen" : r === "worker" ? "w
  * HA service that keeps them up); the hosts inside it; and, for a machine
  * agent's host or the core's, the machine itself to look after.
  */
-function HostCard({ host, data, withControls, onRun, busy }: { host: Host; data: WorldData; withControls: boolean; onRun?: (agent: string, prompt: string) => Promise<unknown>; busy?: boolean }) {
+function HostCard({ host, data, withControls }: { host: Host; data: WorldData; withControls: boolean; onRun?: (agent: string, prompt: string) => Promise<unknown>; busy?: boolean }) {
   const { t } = useI18n();
   const sup = host.agents.filter((a) => a.kind === "superleo");
   const clis = host.agents.filter((a) => a.kind === "cli");
@@ -662,6 +732,8 @@ function HostCard({ host, data, withControls, onRun, busy }: { host: Host; data:
   // What to look after: core's own machine, or the machine agent's.
   const care = core ? "core" : machine?.name;
   const runVia = core ? "core" : machine?.name ?? clis[0]?.via;
+  const linked = runVia && runVia !== "core" ? data.linked.find((x) => x.name === runVia) : undefined;
+  const hostTerm = linked ? clisOf(linked) : {};
   const stateWord = (a: HostAgent) => t(a.state === "standby-unready" ? "standby · not ready" : a.state);
   const focusOf = (a: HostAgent) => {
     if (a.kind === "superleo") return isCore(a) ? focusInWorld("hall", "queen") : focusInWorld("worker", a.name);
@@ -687,8 +759,11 @@ function HostCard({ host, data, withControls, onRun, busy }: { host: Host; data:
       </>}
       {clis.length > 0 && <>
         <p className="wi-cap">{t("Coding CLIs")}</p>
-        <ul className="wi-list">{clis.map((a) => row(a, cliName(a), stateWord(a)))}</ul>
+        {!withControls && <ul className="wi-list">{clis.map((a) => row(a, cliName(a), stateWord(a)))}</ul>}
       </>}
+      {withControls && runVia && clis.length > 0 && (
+        <HostCLIConsole clis={clis.map(cliName)} host={runVia} activity={hostTerm} />
+      )}
       {named.length > 0 && <>
         <p className="wi-cap">{t("Agents")}</p>
         <ul className="wi-list">{named.map((a) => row(a, a.name, [a.via ? t("via {name}", { name: a.via }) : "", a.activity ? t(a.activity) : stateWord(a)].filter(Boolean).join(" · ")))}</ul>
@@ -706,9 +781,6 @@ function HostCard({ host, data, withControls, onRun, busy }: { host: Host; data:
       </>}
       {host.agents.length === 0 && inside.length === 0 && <p className="wi-note">{t("Nothing runs here that this core knows of.")}</p>}
       {withControls && care && host.state === "live" && <MachineHost name={care} />}
-      {withControls && onRun && runVia && clis.length > 0 && (
-        <NewRun clis={clis.map(cliName)} host={runVia} onStart={onRun} busy={!!busy} />
-      )}
     </div>
   );
 }

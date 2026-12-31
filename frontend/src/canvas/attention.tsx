@@ -83,7 +83,7 @@ export function whenOf(it: AttentionItem, now = new Date()): string {
 }
 
 const ICON: Record<string, typeof BellIcon> = {
-  approval: AlertTriangleIcon, bee: BotIcon, failed: AlertTriangleIcon, lost: CircleSlashIcon,
+  approval: AlertTriangleIcon, terminal: TerminalIcon, limit: AlertTriangleIcon, bee: BotIcon, failed: AlertTriangleIcon, lost: CircleSlashIcon,
   run: TerminalIcon, event: CalendarIcon, reminder: BellIcon,
 };
 

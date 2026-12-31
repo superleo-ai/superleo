@@ -86,6 +86,10 @@ export function CLIActivityAll() {
   return window['go']['app']['App']['CLIActivityAll']();
 }
 
+export function CLIPlanStatus(arg1) {
+  return window['go']['app']['App']['CLIPlanStatus'](arg1);
+}
+
 export function CLIRunDetail(arg1) {
   return window['go']['app']['App']['CLIRunDetail'](arg1);
 }
@@ -154,6 +158,66 @@ export function ClearNotifications() {
   return window['go']['app']['App']['ClearNotifications']();
 }
 
+export function CodingFleet() {
+  return window['go']['app']['App']['CodingFleet']();
+}
+
+export function CodingGitBranches(arg1) {
+  return window['go']['app']['App']['CodingGitBranches'](arg1);
+}
+
+export function CodingGitCheckout(arg1, arg2, arg3, arg4) {
+  return window['go']['app']['App']['CodingGitCheckout'](arg1, arg2, arg3, arg4);
+}
+
+export function CodingGitCommit(arg1, arg2, arg3, arg4) {
+  return window['go']['app']['App']['CodingGitCommit'](arg1, arg2, arg3, arg4);
+}
+
+export function CodingGitCreatePR(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['app']['App']['CodingGitCreatePR'](arg1, arg2, arg3, arg4, arg5);
+}
+
+export function CodingGitDiff(arg1, arg2, arg3, arg4) {
+  return window['go']['app']['App']['CodingGitDiff'](arg1, arg2, arg3, arg4);
+}
+
+export function CodingGitDraftCommit(arg1) {
+  return window['go']['app']['App']['CodingGitDraftCommit'](arg1);
+}
+
+export function CodingGitPush(arg1) {
+  return window['go']['app']['App']['CodingGitPush'](arg1);
+}
+
+export function CodingGitRevert(arg1, arg2, arg3) {
+  return window['go']['app']['App']['CodingGitRevert'](arg1, arg2, arg3);
+}
+
+export function CodingGitStage(arg1, arg2, arg3) {
+  return window['go']['app']['App']['CodingGitStage'](arg1, arg2, arg3);
+}
+
+export function CodingGitStatus(arg1, arg2) {
+  return window['go']['app']['App']['CodingGitStatus'](arg1, arg2);
+}
+
+export function CodingListFiles(arg1, arg2) {
+  return window['go']['app']['App']['CodingListFiles'](arg1, arg2);
+}
+
+export function CodingOpenIn(arg1, arg2) {
+  return window['go']['app']['App']['CodingOpenIn'](arg1, arg2);
+}
+
+export function CodingOpenTargets() {
+  return window['go']['app']['App']['CodingOpenTargets']();
+}
+
+export function CodingProjects() {
+  return window['go']['app']['App']['CodingProjects']();
+}
+
 export function CodingSessionImage(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['CodingSessionImage'](arg1, arg2, arg3, arg4);
 }
@@ -164,6 +228,22 @@ export function CodingSessionLog(arg1, arg2, arg3) {
 
 export function CodingSessions() {
   return window['go']['app']['App']['CodingSessions']();
+}
+
+export function CodingWorktreeCreate(arg1, arg2, arg3) {
+  return window['go']['app']['App']['CodingWorktreeCreate'](arg1, arg2, arg3);
+}
+
+export function CodingWorktreeList(arg1) {
+  return window['go']['app']['App']['CodingWorktreeList'](arg1);
+}
+
+export function CodingWorktreeMerge(arg1, arg2, arg3) {
+  return window['go']['app']['App']['CodingWorktreeMerge'](arg1, arg2, arg3);
+}
+
+export function CodingWorktreeRemove(arg1, arg2) {
+  return window['go']['app']['App']['CodingWorktreeRemove'](arg1, arg2);
 }
 
 export function ContinueDebate(arg1) {
@@ -204,6 +284,10 @@ export function Debates() {
 
 export function DeleteApprovalRule(arg1) {
   return window['go']['app']['App']['DeleteApprovalRule'](arg1);
+}
+
+export function DeleteCLIThread(arg1, arg2) {
+  return window['go']['app']['App']['DeleteCLIThread'](arg1, arg2);
 }
 
 export function DeleteChannel(arg1) {
@@ -250,6 +334,10 @@ export function DetectAgents() {
   return window['go']['app']['App']['DetectAgents']();
 }
 
+export function DisconnectLinkedMachine(arg1) {
+  return window['go']['app']['App']['DisconnectLinkedMachine'](arg1);
+}
+
 export function Doctor() {
   return window['go']['app']['App']['Doctor']();
 }
@@ -294,6 +382,10 @@ export function FinishOnboarding(arg1, arg2) {
   return window['go']['app']['App']['FinishOnboarding'](arg1, arg2);
 }
 
+export function FleetOverview() {
+  return window['go']['app']['App']['FleetOverview']();
+}
+
 export function FlowLines(arg1) {
   return window['go']['app']['App']['FlowLines'](arg1);
 }
@@ -324,6 +416,18 @@ export function GetStatus() {
 
 export function GraphView() {
   return window['go']['app']['App']['GraphView']();
+}
+
+export function HandoffCLIThread(arg1, arg2, arg3, arg4) {
+  return window['go']['app']['App']['HandoffCLIThread'](arg1, arg2, arg3, arg4);
+}
+
+export function HandoffCodingSession(arg1) {
+  return window['go']['app']['App']['HandoffCodingSession'](arg1);
+}
+
+export function HandoffPreview(arg1, arg2) {
+  return window['go']['app']['App']['HandoffPreview'](arg1, arg2);
 }
 
 export function HiveKit() {
@@ -432,6 +536,10 @@ export function InstallMCPServer(arg1, arg2, arg3, arg4) {
 
 export function InstallMCPURLServer(arg1, arg2, arg3, arg4) {
   return window['go']['app']['App']['InstallMCPURLServer'](arg1, arg2, arg3, arg4);
+}
+
+export function InstallRemoteAgentSSH(arg1) {
+  return window['go']['app']['App']['InstallRemoteAgentSSH'](arg1);
 }
 
 export function InstallSkill(arg1, arg2) {
@@ -654,6 +762,10 @@ export function PickFiles() {
   return window['go']['app']['App']['PickFiles']();
 }
 
+export function PinCodingProject(arg1) {
+  return window['go']['app']['App']['PinCodingProject'](arg1);
+}
+
 export function PostNotification(arg1) {
   return window['go']['app']['App']['PostNotification'](arg1);
 }
@@ -664,6 +776,10 @@ export function Presence() {
 
 export function PreviewPrompt(arg1, arg2) {
   return window['go']['app']['App']['PreviewPrompt'](arg1, arg2);
+}
+
+export function ProbeSSHMachine(arg1) {
+  return window['go']['app']['App']['ProbeSSHMachine'](arg1);
 }
 
 export function ProxyStatus() {
@@ -854,6 +970,10 @@ export function SetBrowserMode(arg1) {
   return window['go']['app']['App']['SetBrowserMode'](arg1);
 }
 
+export function SetCodingToolEnabled(arg1, arg2) {
+  return window['go']['app']['App']['SetCodingToolEnabled'](arg1, arg2);
+}
+
 export function SetCodingToolsEnabled(arg1) {
   return window['go']['app']['App']['SetCodingToolsEnabled'](arg1);
 }
@@ -934,6 +1054,10 @@ export function StartCLIRun(arg1, arg2, arg3, arg4, arg5) {
   return window['go']['app']['App']['StartCLIRun'](arg1, arg2, arg3, arg4, arg5);
 }
 
+export function StartCodingThread(arg1) {
+  return window['go']['app']['App']['StartCodingThread'](arg1);
+}
+
 export function StartDebate(arg1) {
   return window['go']['app']['App']['StartDebate'](arg1);
 }
@@ -972,6 +1096,30 @@ export function TaskTracks() {
 
 export function TaskUntrack(arg1) {
   return window['go']['app']['App']['TaskUntrack'](arg1);
+}
+
+export function TermClose(arg1) {
+  return window['go']['app']['App']['TermClose'](arg1);
+}
+
+export function TermList() {
+  return window['go']['app']['App']['TermList']();
+}
+
+export function TermReadBuffer(arg1) {
+  return window['go']['app']['App']['TermReadBuffer'](arg1);
+}
+
+export function TermResize(arg1, arg2, arg3) {
+  return window['go']['app']['App']['TermResize'](arg1, arg2, arg3);
+}
+
+export function TermStart(arg1, arg2, arg3) {
+  return window['go']['app']['App']['TermStart'](arg1, arg2, arg3);
+}
+
+export function TermWrite(arg1, arg2) {
+  return window['go']['app']['App']['TermWrite'](arg1, arg2);
 }
 
 export function TestChannel(arg1) {
@@ -1030,12 +1178,20 @@ export function UnpairDevice(arg1) {
   return window['go']['app']['App']['UnpairDevice'](arg1);
 }
 
+export function UnpinCodingProject(arg1) {
+  return window['go']['app']['App']['UnpinCodingProject'](arg1);
+}
+
 export function UnreadNotifications() {
   return window['go']['app']['App']['UnreadNotifications']();
 }
 
 export function Upcoming() {
   return window['go']['app']['App']['Upcoming']();
+}
+
+export function UpdateRemoteMachineCLIs(arg1, arg2) {
+  return window['go']['app']['App']['UpdateRemoteMachineCLIs'](arg1, arg2);
 }
 
 export function WakeStandingAgent(arg1, arg2) {
@@ -1068,4 +1224,8 @@ export function WorkerKit(arg1) {
 
 export function WorkspaceAbsPath(arg1) {
   return window['go']['app']['App']['WorkspaceAbsPath'](arg1);
+}
+
+export function WorkspaceSnapshot(arg1) {
+  return window['go']['app']['App']['WorkspaceSnapshot'](arg1);
 }

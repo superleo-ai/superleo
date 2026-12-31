@@ -170,24 +170,45 @@ export function paint(s: Screen, title: string, status: string, lines: string[],
     c.fillRect(pad, 130 * k, w - pad * 2, 2 * k);
     c.font = mono(29, holo ? 500 : 400);
     const maxW = w - pad * 2 - 34 * k;
-    const rows: [string, boolean][] = [];
+    const rows: [string, boolean, "tool" | "err" | "prompt" | "text"][] = [];
+    const maxRows = 5;
     for (const l of lines) {
+      const kind: "tool" | "err" | "prompt" | "text" =
+        l.startsWith("▸") ? "tool" : l.startsWith("✗") ? "err" : l.startsWith("$ ") ? "prompt" : "text";
+      const body = kind === "tool" ? l.slice(1).trimStart() : kind === "prompt" ? l.slice(2) : l;
       let row = "", first = true;
-      for (const ch of l) {
-        if (c.measureText(row + ch).width > maxW) { rows.push([row, first]); first = false; row = ch; if (rows.length >= 5) break; }
-        else row += ch;
+      for (const ch of body) {
+        if (c.measureText(row + ch).width > maxW) {
+          rows.push([row, first, kind]);
+          first = false;
+          row = ch;
+        } else {
+          row += ch;
+        }
       }
-      if (rows.length >= 5) break;
-      if (row) rows.push([row, first]);
+      if (row) rows.push([row, first, kind]);
     }
-    const shown = rows.slice(0, 5);
-    shown.forEach(([line, first], i) => {
+    const shown = rows.slice(-maxRows);
+    const errCol = night ? "#ff8e99" : "#c02a38";
+    const promptCol = night ? "#c8d9ff" : holo ? "#1d4ed8" : "#9ec0ff";
+    shown.forEach(([line, first, kind], i) => {
       const y = top + i * lineH;
-      if (first) { c.fillStyle = blue; c.fillText("›", pad, y); }
-      c.fillStyle = text;
+      if (first) {
+        c.fillStyle = kind === "err" ? errCol : blue;
+        c.fillText(kind === "tool" ? "▸" : kind === "prompt" ? "$" : "›", pad, y);
+      }
+      c.fillStyle = kind === "err" ? errCol : kind === "tool" ? blue : kind === "prompt" ? promptCol : text;
       c.fillText(line, pad + 34 * k, y);
     });
-    if (busy) caret = { x: pad + 34 * k, y: top + shown.length * lineH + 6 * k, w: 16 * k, h: 30 * k, color: blue };
+    if (busy) {
+      if (shown.length < maxRows) {
+        caret = { x: pad + 34 * k, y: top + shown.length * lineH + 6 * k, w: 16 * k, h: 30 * k, color: blue };
+      } else {
+        const lastLine = shown[shown.length - 1][0];
+        const cx = Math.min(w - pad - 18 * k, pad + 34 * k + c.measureText(lastLine).width + 6 * k);
+        caret = { x: cx, y: top + (shown.length - 1) * lineH + 6 * k, w: 14 * k, h: 28 * k, color: blue };
+      }
+    }
     if (holo) return;
     // A sheen across the glass from the top left; no raster, no glow.
     const sheen = c.createLinearGradient(0, 0, w * 0.6, h);
@@ -204,11 +225,12 @@ export function setLight(station: THREE.Object3D, s: DeskLight) {
   ((station.userData.strip as THREE.Mesh).material as THREE.MeshBasicMaterial).color.set(LIGHT[s]);
 }
 
-/** A robot's own computer: a small desk at its hands with a laptop on it, and
- *  over the laptop a hologram screen saying what it is doing. Part of the
- *  robot, so it goes where the robot goes. */
+/** A robot's own desk: a slim keyboard at its hands and a holographic screen
+ *  projected from the far edge saying what it is doing. Part of the robot, so
+ *  it goes where the robot goes. */
 export function ownDesk(r: THREE.Group) {
   const d = new THREE.Group();
+  d.userData.isDesk = true;
   const top = 0.6;
   const desk = rbox(1.25, 0.06, 0.62, FIN.satin(), 0.03);
   desk.position.y = top - 0.03;
@@ -218,21 +240,21 @@ export function ownDesk(r: THREE.Group) {
     leg.position.set(x, 0, 0);
     d.add(leg);
   }
-  const base = rbox(0.7, 0.03, 0.44, FIN.alu(), 0.02);
-  base.position.set(0, top + 0.015, 0.02);
-  const lid = rbox(0.7, 0.44, 0.025, FIN.alu(), 0.02);
-  lid.position.set(0, top + 0.24, 0.24);
-  lid.rotation.x = 0.22;
-  d.add(base, lid);
-  // The hologram over the laptop, lit from a slit on the desk's far edge.
-  const sw = 1.3, sh = 0.76, mid = 1.95;
-  const sc = screen(sw, sh, 320, true);
-  sc.mesh.position.set(0, mid, 0.3);
+  // Slim keyboard only — the hologram above replaces any physical display.
+  const keys = rbox(0.76, 0.026, 0.26, FIN.alu(), 0.014, false);
+  keys.position.set(0, top + 0.013, -0.05);
+  const keyPad = rbox(0.66, 0.008, 0.18, FIN.aluDark(), 0.004, false);
+  keyPad.position.set(0, top + 0.027, -0.05);
+  d.add(keys, keyPad);
+  // The hologram over the desk, lit from a slit on the desk's far edge.
+  const sw = 1.3, sh = 0.76, mid = 1.78;
+  const sc = screen(sw, sh, 960, true);
+  sc.mesh.position.set(0, mid, 0.22);
   sc.mesh.rotation.y = Math.PI;
   const proj = projector(0.62, 0.12);
-  proj.position.set(0, top, 0.3);
+  proj.position.set(0, top, 0.22);
   const ray = beam(top + 0.06, mid - sh / 2, 0.5, sw);
-  ray.position.z = 0.3;
+  ray.position.z = 0.22;
   ray.rotation.y = Math.PI;
   d.add(proj, ray, sc.mesh);
   d.add(contact(1.6, 1.0, 0.08));
@@ -266,7 +288,7 @@ export function workstation(kind: "desktop" | "laptop" | "console") {
   const monitor = (x: number, tilt = 0) => {
     const m = new THREE.Group();
     const sw = 3.05, sh = 1.8, mid = 0.75 + 1.025;
-    const sc = screen(sw, sh, 640, true);
+    const sc = screen(sw, sh, 1024, true);
     sc.mesh.position.set(0, mid, 0);
     m.add(projector(1.3), beam(0.08, mid - sh / 2, 1.1, sw), sc.mesh);
     m.position.set(x, surface, -0.6);
@@ -283,7 +305,7 @@ export function workstation(kind: "desktop" | "laptop" | "console") {
     const glassL = rbox(2.92, 1.92, 0.02, FIN.glass(), 0.04, false);
     glassL.position.set(0, 0.04, 0.04);
     lid.add(glassL);
-    const sc = screen(2.75, 1.7, 640);
+    const sc = screen(2.75, 1.7, 1024);
     sc.mesh.position.set(0, 1, 0.068);
     lid.add(back, sc.mesh);
     lid.rotation.x = -0.18;

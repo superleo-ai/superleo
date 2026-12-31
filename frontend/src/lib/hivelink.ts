@@ -74,12 +74,11 @@ export function installHiveBridge() {
 
 export const isBridged = () => bridged;
 
-/** Where the knowledge graph's live view is: the server's /graph/ in a
- *  browser, and in a linked desktop window the same path, which the Go side
- *  forwards to the queen. Null means "ask GraphView for a local address". */
+/** Where the knowledge graph's live view is: always served same-origin under
+ *  /graph/ (by the HTTP server in a browser, and by Wails AssetMiddleware in
+ *  the desktop window, avoiding macOS WKWebView ATS blocks on loopback). */
 export function graphSrc(): string | null {
-  const w = window as unknown as Record<string, unknown>;
-  return w.superleoServed || bridged ? "/graph/" : null;
+  return "/graph/";
 }
 
 /** A double-click on any strip the window is dragged by acts as the title

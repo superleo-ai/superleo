@@ -737,6 +737,70 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class UsageWindow {
+	    label: string;
+	    percent: number;
+	    resetsAt?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new UsageWindow(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.label = source["label"];
+	        this.percent = source["percent"];
+	        this.resetsAt = source["resetsAt"];
+	    }
+	}
+	export class CLIPlanStatus {
+	    cli: string;
+	    machine?: string;
+	    plan?: string;
+	    account?: string;
+	    limited?: boolean;
+	    limitKind?: string;
+	    limitReason?: string;
+	    resetsAt?: number;
+	    windows?: UsageWindow[];
+	    tokensToday?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CLIPlanStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cli = source["cli"];
+	        this.machine = source["machine"];
+	        this.plan = source["plan"];
+	        this.account = source["account"];
+	        this.limited = source["limited"];
+	        this.limitKind = source["limitKind"];
+	        this.limitReason = source["limitReason"];
+	        this.resetsAt = source["resetsAt"];
+	        this.windows = this.convertValues(source["windows"], UsageWindow);
+	        this.tokensToday = source["tokensToday"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class CLIRunEvent {
 	    seq: number;
 	    // Go type: time
@@ -802,6 +866,9 @@ export namespace app {
 	    resumed?: number;
 	    paused?: string;
 	    base?: string;
+	    branch?: string;
+	    worktree?: boolean;
+	    repoRoot?: string;
 	    readOnly?: boolean;
 	    state: string;
 	    // Go type: time
@@ -840,6 +907,9 @@ export namespace app {
 	        this.resumed = source["resumed"];
 	        this.paused = source["paused"];
 	        this.base = source["base"];
+	        this.branch = source["branch"];
+	        this.worktree = source["worktree"];
+	        this.repoRoot = source["repoRoot"];
 	        this.readOnly = source["readOnly"];
 	        this.state = source["state"];
 	        this.started = this.convertValues(source["started"], null);
@@ -979,6 +1049,444 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class JoinEndpoint {
+	    ip: string;
+	    url: string;
+	    label: string;
+	    kind: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new JoinEndpoint(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ip = source["ip"];
+	        this.url = source["url"];
+	        this.label = source["label"];
+	        this.kind = source["kind"];
+	    }
+	}
+	export class CodingSSHHost {
+	    alias: string;
+	    hostName?: string;
+	    user?: string;
+	    alreadyLinked?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingSSHHost(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.alias = source["alias"];
+	        this.hostName = source["hostName"];
+	        this.user = source["user"];
+	        this.alreadyLinked = source["alreadyLinked"];
+	    }
+	}
+	export class FleetMachine {
+	    name: string;
+	    host: string;
+	    os: string;
+	    arch: string;
+	    kind: string;
+	    version?: string;
+	    clis: string[];
+	    working: number;
+	    idle: number;
+	    online: boolean;
+	    // Go type: time
+	    connectedAt?: any;
+	    // Go type: time
+	    lastSeen?: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetMachine(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.host = source["host"];
+	        this.os = source["os"];
+	        this.arch = source["arch"];
+	        this.kind = source["kind"];
+	        this.version = source["version"];
+	        this.clis = source["clis"];
+	        this.working = source["working"];
+	        this.idle = source["idle"];
+	        this.online = source["online"];
+	        this.connectedAt = this.convertValues(source["connectedAt"], null);
+	        this.lastSeen = this.convertValues(source["lastSeen"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class CodingToolTry {
+	    ok: boolean;
+	    ms: number;
+	    text?: string;
+	    reason?: string;
+	    // Go type: time
+	    at: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingToolTry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.ms = source["ms"];
+	        this.text = source["text"];
+	        this.reason = source["reason"];
+	        this.at = this.convertValues(source["at"], null);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class FleetCLIInfo {
+	    id: string;
+	    name: string;
+	    kind: string;
+	    installed: boolean;
+	    off?: boolean;
+	    path?: string;
+	    override?: string;
+	    version?: string;
+	    model?: string;
+	    command?: string;
+	    installCmd?: string;
+	    tried?: CodingToolTry;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetCLIInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.kind = source["kind"];
+	        this.installed = source["installed"];
+	        this.off = source["off"];
+	        this.path = source["path"];
+	        this.override = source["override"];
+	        this.version = source["version"];
+	        this.model = source["model"];
+	        this.command = source["command"];
+	        this.installCmd = source["installCmd"];
+	        this.tried = this.convertValues(source["tried"], CodingToolTry);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class CodingFleetView {
+	    enabled: boolean;
+	    hostName: string;
+	    local: FleetCLIInfo[];
+	    machines: FleetMachine[];
+	    sshHosts: CodingSSHHost[];
+	    joinEndpoints: JoinEndpoint[];
+	    doorReady: boolean;
+	    doorError?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingFleetView(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.hostName = source["hostName"];
+	        this.local = this.convertValues(source["local"], FleetCLIInfo);
+	        this.machines = this.convertValues(source["machines"], FleetMachine);
+	        this.sshHosts = this.convertValues(source["sshHosts"], CodingSSHHost);
+	        this.joinEndpoints = this.convertValues(source["joinEndpoints"], JoinEndpoint);
+	        this.doorReady = source["doorReady"];
+	        this.doorError = source["doorError"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class CodingGitBranch {
+	    name: string;
+	    current: boolean;
+	    upstream?: string;
+	    worktree?: string;
+	    updatedAt?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingGitBranch(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.current = source["current"];
+	        this.upstream = source["upstream"];
+	        this.worktree = source["worktree"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
+	export class CodingGitCommitResult {
+	    sha: string;
+	    subject: string;
+	    pushed: boolean;
+	    output?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingGitCommitResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sha = source["sha"];
+	        this.subject = source["subject"];
+	        this.pushed = source["pushed"];
+	        this.output = source["output"];
+	    }
+	}
+	export class CodingGitDiffResult {
+	    diff: string;
+	    truncated?: boolean;
+	    files: number;
+	    add: number;
+	    del: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingGitDiffResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.diff = source["diff"];
+	        this.truncated = source["truncated"];
+	        this.files = source["files"];
+	        this.add = source["add"];
+	        this.del = source["del"];
+	    }
+	}
+	export class CodingGitFile {
+	    path: string;
+	    oldPath?: string;
+	    status: string;
+	    staged: boolean;
+	    unstaged: boolean;
+	    untracked: boolean;
+	    add: number;
+	    del: number;
+	    binary?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingGitFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.oldPath = source["oldPath"];
+	        this.status = source["status"];
+	        this.staged = source["staged"];
+	        this.unstaged = source["unstaged"];
+	        this.untracked = source["untracked"];
+	        this.add = source["add"];
+	        this.del = source["del"];
+	        this.binary = source["binary"];
+	    }
+	}
+	export class CodingGitPR {
+	    number: number;
+	    title: string;
+	    url: string;
+	    state: string;
+	    draft?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingGitPR(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.number = source["number"];
+	        this.title = source["title"];
+	        this.url = source["url"];
+	        this.state = source["state"];
+	        this.draft = source["draft"];
+	    }
+	}
+	export class CodingGitSnapshot {
+	    isGit: boolean;
+	    cwd: string;
+	    repoRoot?: string;
+	    mainRepoRoot?: string;
+	    isWorktree?: boolean;
+	    branch?: string;
+	    upstream?: string;
+	    head?: string;
+	    headSubject?: string;
+	    ahead: number;
+	    behind: number;
+	    files: CodingGitFile[];
+	    totalAdd: number;
+	    totalDel: number;
+	    hasGh: boolean;
+	    pr?: CodingGitPR;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingGitSnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.isGit = source["isGit"];
+	        this.cwd = source["cwd"];
+	        this.repoRoot = source["repoRoot"];
+	        this.mainRepoRoot = source["mainRepoRoot"];
+	        this.isWorktree = source["isWorktree"];
+	        this.branch = source["branch"];
+	        this.upstream = source["upstream"];
+	        this.head = source["head"];
+	        this.headSubject = source["headSubject"];
+	        this.ahead = source["ahead"];
+	        this.behind = source["behind"];
+	        this.files = this.convertValues(source["files"], CodingGitFile);
+	        this.totalAdd = source["totalAdd"];
+	        this.totalDel = source["totalDel"];
+	        this.hasGh = source["hasGh"];
+	        this.pr = this.convertValues(source["pr"], CodingGitPR);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class CodingOpenTarget {
+	    id: string;
+	    label: string;
+	    kind: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingOpenTarget(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.kind = source["kind"];
+	    }
+	}
+	export class CodingProject {
+	    path: string;
+	    name: string;
+	    pinned: boolean;
+	    isGit: boolean;
+	    repoRoot?: string;
+	    branch?: string;
+	    dirty: number;
+	    ahead: number;
+	    behind: number;
+	    worktrees: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingProject(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.name = source["name"];
+	        this.pinned = source["pinned"];
+	        this.isGit = source["isGit"];
+	        this.repoRoot = source["repoRoot"];
+	        this.branch = source["branch"];
+	        this.dirty = source["dirty"];
+	        this.ahead = source["ahead"];
+	        this.behind = source["behind"];
+	        this.worktrees = source["worktrees"];
+	    }
+	}
+	
 	export class CodingSession {
 	    machine?: string;
 	    cli: string;
@@ -1032,6 +1540,32 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class CodingThreadStart {
+	    agent: string;
+	    prompt: string;
+	    cwd: string;
+	    model: string;
+	    ask: boolean;
+	    worktree: boolean;
+	    branch: string;
+	    baseBranch: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingThreadStart(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.agent = source["agent"];
+	        this.prompt = source["prompt"];
+	        this.cwd = source["cwd"];
+	        this.model = source["model"];
+	        this.ask = source["ask"];
+	        this.worktree = source["worktree"];
+	        this.branch = source["branch"];
+	        this.baseBranch = source["baseBranch"];
+	    }
+	}
 	export class CodingToolEdit {
 	    kind: string;
 	    id: string;
@@ -1077,45 +1611,6 @@ export namespace app {
 	        this.found = source["found"];
 	        this.path = source["path"];
 	    }
-	}
-	export class CodingToolTry {
-	    ok: boolean;
-	    ms: number;
-	    text?: string;
-	    reason?: string;
-	    // Go type: time
-	    at: any;
-	
-	    static createFrom(source: any = {}) {
-	        return new CodingToolTry(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.ok = source["ok"];
-	        this.ms = source["ms"];
-	        this.text = source["text"];
-	        this.reason = source["reason"];
-	        this.at = this.convertValues(source["at"], null);
-	    }
-	
-		convertValues(a: any, classs: any, asMap: boolean = false): any {
-		    if (!a) {
-		        return a;
-		    }
-		    if (a.slice && a.map) {
-		        return (a as any[]).map(elem => this.convertValues(elem, classs));
-		    } else if ("object" === typeof a) {
-		        if (asMap) {
-		            for (const key of Object.keys(a)) {
-		                a[key] = new classs(a[key]);
-		            }
-		            return a;
-		        }
-		        return new classs(a);
-		    }
-		    return a;
-		}
 	}
 	export class CodingToolRow {
 	    id: string;
@@ -1207,6 +1702,30 @@ export namespace app {
 		    }
 		    return a;
 		}
+	}
+	export class CodingWorktreeInfo {
+	    path: string;
+	    repoRoot: string;
+	    branch: string;
+	    baseBranch?: string;
+	    head?: string;
+	    isMain?: boolean;
+	    managed?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CodingWorktreeInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.repoRoot = source["repoRoot"];
+	        this.branch = source["branch"];
+	        this.baseBranch = source["baseBranch"];
+	        this.head = source["head"];
+	        this.isMain = source["isMain"];
+	        this.managed = source["managed"];
+	    }
 	}
 	export class Conversation {
 	    id: string;
@@ -1466,22 +1985,6 @@ export namespace app {
 	        this.host = source["host"];
 	    }
 	}
-	export class UsageWindow {
-	    label: string;
-	    percent: number;
-	    resetsAt?: number;
-	
-	    static createFrom(source: any = {}) {
-	        return new UsageWindow(source);
-	    }
-	
-	    constructor(source: any = {}) {
-	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.label = source["label"];
-	        this.percent = source["percent"];
-	        this.resetsAt = source["resetsAt"];
-	    }
-	}
 	export class EngineUsage {
 	    mode: string;
 	    cli?: string;
@@ -1520,6 +2023,300 @@ export namespace app {
 		    return a;
 		}
 	}
+	export class FleetAgentMetric {
+	    id: string;
+	    cli: string;
+	    machine?: string;
+	    plan?: string;
+	    limited?: boolean;
+	    limitKind?: string;
+	    resetsAt?: number;
+	    tokensToday?: number;
+	    runsToday?: number;
+	    activeRuns?: number;
+	    termWorking?: number;
+	    termWaiting?: number;
+	    termIdle?: number;
+	    termTools?: number;
+	    doing?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetAgentMetric(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.cli = source["cli"];
+	        this.machine = source["machine"];
+	        this.plan = source["plan"];
+	        this.limited = source["limited"];
+	        this.limitKind = source["limitKind"];
+	        this.resetsAt = source["resetsAt"];
+	        this.tokensToday = source["tokensToday"];
+	        this.runsToday = source["runsToday"];
+	        this.activeRuns = source["activeRuns"];
+	        this.termWorking = source["termWorking"];
+	        this.termWaiting = source["termWaiting"];
+	        this.termIdle = source["termIdle"];
+	        this.termTools = source["termTools"];
+	        this.doing = source["doing"];
+	    }
+	}
+	
+	
+	export class FleetSessionMetric {
+	    agentId: string;
+	    cli: string;
+	    machine?: string;
+	    convId?: string;
+	    sessionId?: string;
+	    project?: string;
+	    title?: string;
+	    tail?: string[];
+	    state: string;
+	    wait?: string;
+	    tool?: string;
+	    source: string;
+	    since?: string;
+	    tools?: number;
+	    limited?: boolean;
+	    limitKind?: string;
+	    resetsAt?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetSessionMetric(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.agentId = source["agentId"];
+	        this.cli = source["cli"];
+	        this.machine = source["machine"];
+	        this.convId = source["convId"];
+	        this.sessionId = source["sessionId"];
+	        this.project = source["project"];
+	        this.title = source["title"];
+	        this.tail = source["tail"];
+	        this.state = source["state"];
+	        this.wait = source["wait"];
+	        this.tool = source["tool"];
+	        this.source = source["source"];
+	        this.since = source["since"];
+	        this.tools = source["tools"];
+	        this.limited = source["limited"];
+	        this.limitKind = source["limitKind"];
+	        this.resetsAt = source["resetsAt"];
+	    }
+	}
+	export class FleetOverviewData {
+	    tokensToday: number;
+	    runsToday: number;
+	    failedToday: number;
+	    termTools: number;
+	    agents: FleetAgentMetric[];
+	    sessions: FleetSessionMetric[];
+	
+	    static createFrom(source: any = {}) {
+	        return new FleetOverviewData(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tokensToday = source["tokensToday"];
+	        this.runsToday = source["runsToday"];
+	        this.failedToday = source["failedToday"];
+	        this.termTools = source["termTools"];
+	        this.agents = this.convertValues(source["agents"], FleetAgentMetric);
+	        this.sessions = this.convertValues(source["sessions"], FleetSessionMetric);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class HandoffFile {
+	    path: string;
+	    content: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HandoffFile(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.content = source["content"];
+	    }
+	}
+	export class HandoffTarget {
+	    agent: string;
+	    cli: string;
+	    label: string;
+	    machine: string;
+	    mode: string;
+	    localRepo?: string;
+	    limited?: boolean;
+	    limitReason?: string;
+	    recommended?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HandoffTarget(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.agent = source["agent"];
+	        this.cli = source["cli"];
+	        this.label = source["label"];
+	        this.machine = source["machine"];
+	        this.mode = source["mode"];
+	        this.localRepo = source["localRepo"];
+	        this.limited = source["limited"];
+	        this.limitReason = source["limitReason"];
+	        this.recommended = source["recommended"];
+	    }
+	}
+	export class HandoffPreviewInfo {
+	    sourceId: string;
+	    sourceKind: string;
+	    sourceAgent: string;
+	    sourceMachine?: string;
+	    sourceTitle?: string;
+	    sourceCwd?: string;
+	    repoName?: string;
+	    branch?: string;
+	    dirtyFiles?: number;
+	    matchedRepo?: string;
+	    targets: HandoffTarget[];
+	
+	    static createFrom(source: any = {}) {
+	        return new HandoffPreviewInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceId = source["sourceId"];
+	        this.sourceKind = source["sourceKind"];
+	        this.sourceAgent = source["sourceAgent"];
+	        this.sourceMachine = source["sourceMachine"];
+	        this.sourceTitle = source["sourceTitle"];
+	        this.sourceCwd = source["sourceCwd"];
+	        this.repoName = source["repoName"];
+	        this.branch = source["branch"];
+	        this.dirtyFiles = source["dirtyFiles"];
+	        this.matchedRepo = source["matchedRepo"];
+	        this.targets = this.convertValues(source["targets"], HandoffTarget);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class HandoffRequest {
+	    sourceId: string;
+	    sourceAgent: string;
+	    targetAgent: string;
+	    targetModel?: string;
+	    instruction?: string;
+	    syncDiff: boolean;
+	    ask: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new HandoffRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceId = source["sourceId"];
+	        this.sourceAgent = source["sourceAgent"];
+	        this.targetAgent = source["targetAgent"];
+	        this.targetModel = source["targetModel"];
+	        this.instruction = source["instruction"];
+	        this.syncDiff = source["syncDiff"];
+	        this.ask = source["ask"];
+	    }
+	}
+	export class HandoffResult {
+	    run: CLIRun;
+	    threadId: string;
+	    conversationId: string;
+	    targetAgent: string;
+	    mode: string;
+	    targetCwd?: string;
+	    worktreeBranch?: string;
+	    repoRoot?: string;
+	    syncNote?: string;
+	    patchApplied?: boolean;
+	    untrackedCopied?: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new HandoffResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.run = this.convertValues(source["run"], CLIRun);
+	        this.threadId = source["threadId"];
+	        this.conversationId = source["conversationId"];
+	        this.targetAgent = source["targetAgent"];
+	        this.mode = source["mode"];
+	        this.targetCwd = source["targetCwd"];
+	        this.worktreeBranch = source["worktreeBranch"];
+	        this.repoRoot = source["repoRoot"];
+	        this.syncNote = source["syncNote"];
+	        this.patchApplied = source["patchApplied"];
+	        this.untrackedCopied = source["untrackedCopied"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class HiveLinkInfo {
 	    linked: boolean;
 	    url?: string;
@@ -2007,6 +2804,7 @@ export namespace app {
 		    return a;
 		}
 	}
+	
 	export class LanMember {
 	    name: string;
 	    link: string;
@@ -2775,6 +3573,118 @@ export namespace app {
 	        this.ms = source["ms"];
 	    }
 	}
+	export class SSHDetectedCLI {
+	    id: string;
+	    label: string;
+	    path: string;
+	    version?: string;
+	    signedIn?: boolean;
+	    enabled?: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHDetectedCLI(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.label = source["label"];
+	        this.path = source["path"];
+	        this.version = source["version"];
+	        this.signedIn = source["signedIn"];
+	        this.enabled = source["enabled"];
+	    }
+	}
+	export class SSHInstallRequest {
+	    host: string;
+	    name: string;
+	    enabledClis: string[];
+	    roots: string[];
+	    coreUrl: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHInstallRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.name = source["name"];
+	        this.enabledClis = source["enabledClis"];
+	        this.roots = source["roots"];
+	        this.coreUrl = source["coreUrl"];
+	    }
+	}
+	export class SSHInstallResult {
+	    name: string;
+	    host: string;
+	    connected: boolean;
+	    clis: string[];
+	    steps: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHInstallResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.host = source["host"];
+	        this.connected = source["connected"];
+	        this.clis = source["clis"];
+	        this.steps = source["steps"];
+	    }
+	}
+	export class SSHMachineProbe {
+	    host: string;
+	    hostName: string;
+	    suggestedName: string;
+	    os: string;
+	    arch: string;
+	    canDirectCopy: boolean;
+	    hasSuperLeo: boolean;
+	    alreadyJoined: boolean;
+	    clis: SSHDetectedCLI[];
+	    suggestedCore: string;
+	    suggestedRoots: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHMachineProbe(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.host = source["host"];
+	        this.hostName = source["hostName"];
+	        this.suggestedName = source["suggestedName"];
+	        this.os = source["os"];
+	        this.arch = source["arch"];
+	        this.canDirectCopy = source["canDirectCopy"];
+	        this.hasSuperLeo = source["hasSuperLeo"];
+	        this.alreadyJoined = source["alreadyJoined"];
+	        this.clis = this.convertValues(source["clis"], SSHDetectedCLI);
+	        this.suggestedCore = source["suggestedCore"];
+	        this.suggestedRoots = source["suggestedRoots"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class SessionLog {
 	    cli: string;
 	    session: string;
@@ -2793,6 +3703,53 @@ export namespace app {
 	        this.cwd = source["cwd"];
 	        this.events = this.convertValues(source["events"], CLIRunEvent);
 	        this.truncated = source["truncated"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class TermSession {
+	    id: string;
+	    cwd: string;
+	    title: string;
+	    shell: string;
+	    cols: number;
+	    rows: number;
+	    alive: boolean;
+	    exitCode?: number;
+	    // Go type: time
+	    startedAt: any;
+	
+	    static createFrom(source: any = {}) {
+	        return new TermSession(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.cwd = source["cwd"];
+	        this.title = source["title"];
+	        this.shell = source["shell"];
+	        this.cols = source["cols"];
+	        this.rows = source["rows"];
+	        this.alive = source["alive"];
+	        this.exitCode = source["exitCode"];
+	        this.startedAt = this.convertValues(source["startedAt"], null);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -2892,6 +3849,60 @@ export namespace app {
 	        this.toolCalls = source["toolCalls"];
 	        this.error = source["error"];
 	        this.notified = source["notified"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class WorkspaceSnapshot {
+	    cwd: string;
+	    homeRel?: string;
+	    isGit: boolean;
+	    repoRoot?: string;
+	    repoName?: string;
+	    remoteUrl?: string;
+	    branch?: string;
+	    headSha?: string;
+	    statusShort?: string;
+	    dirtyFiles?: number;
+	    patch?: string;
+	    patchTruncated?: boolean;
+	    untracked?: HandoffFile[];
+	
+	    static createFrom(source: any = {}) {
+	        return new WorkspaceSnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.cwd = source["cwd"];
+	        this.homeRel = source["homeRel"];
+	        this.isGit = source["isGit"];
+	        this.repoRoot = source["repoRoot"];
+	        this.repoName = source["repoName"];
+	        this.remoteUrl = source["remoteUrl"];
+	        this.branch = source["branch"];
+	        this.headSha = source["headSha"];
+	        this.statusShort = source["statusShort"];
+	        this.dirtyFiles = source["dirtyFiles"];
+	        this.patch = source["patch"];
+	        this.patchTruncated = source["patchTruncated"];
+	        this.untracked = this.convertValues(source["untracked"], HandoffFile);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -5471,6 +6482,7 @@ export namespace turnjournal {
 	    by?: string;
 	    tools?: number;
 	    chars?: number;
+	    partial?: string;
 	    costUsd?: number;
 	    error?: string;
 	    events?: TraceEvent[];
@@ -5493,6 +6505,7 @@ export namespace turnjournal {
 	        this.by = source["by"];
 	        this.tools = source["tools"];
 	        this.chars = source["chars"];
+	        this.partial = source["partial"];
 	        this.costUsd = source["costUsd"];
 	        this.error = source["error"];
 	        this.events = this.convertValues(source["events"], TraceEvent);

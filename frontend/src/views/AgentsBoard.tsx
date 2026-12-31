@@ -1,12 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
-import { CheckIcon, ChevronRightIcon, HexagonIcon, LayoutGridIcon, PinOffIcon, PlusIcon, RotateCcwIcon } from "lucide-react";
+import { Activity, Brain, CheckIcon, ChevronRightIcon, HexagonIcon, LayoutGridIcon, PinOffIcon, PlusIcon, RotateCcwIcon, ServerIcon, ShieldCheckIcon, TerminalIcon, Wrench } from "lucide-react";
 import { CodingSessions } from "../../wailsjs/go/app/App";
 import { EventsOn } from "../../wailsjs/runtime";
 import { useI18n } from "../lib/i18n";
 import { PATHS } from "../lib/routes";
 import type { AttentionItem } from "../canvas/attention";
-import { useCodingRuns, useHive, useHosts, type Host, type HostAgent } from "../canvas/data";
+import { useCodingRuns, useHive, useHosts, type HAService, type Host, type HostAgent } from "../canvas/data";
 import type { CodingRun } from "../canvas/tiles";
 import { fmtK, usePulse } from "../components/Reactor";
 import { useEngineUsage } from "../components/HiveMeter";
@@ -18,7 +18,7 @@ import { askToCompose } from "../lib/compose";
 import { useDeskWorldOn } from "../lib/deskWorld";
 import { useFeatures } from "../lib/features";
 import { useDashboardCards, type DashboardCardId } from "../lib/dashboardCards";
-import { DayColumn, NeedsYou, RecentConversations, RunningNow, TodayAutomations, TodayCards, useTodayNoted } from "./TodayParts";
+import { DayColumn, NeedsYou, RecentConversations, RunningNow, TodayAutomations, TodayCards, isTodayEmpty, useTodayNoted } from "./TodayParts";
 import "./agentsboard.css";
 
 // ── Run figures ────────────────────────────────────────────────────────────────
@@ -243,17 +243,20 @@ export interface BoardStats {
   usage?: { totalTokens: number; modelTurns: number; today: number };
   graph: { nodes?: number; edges?: number } | null;
   inv: Inv;
+  memoryMode?: string;
+  engineLabel?: string;
 }
 
 type Tab = "all" | "working" | "idle" | "remote";
 
-export default function AgentsBoard({ hive, now, attention, onOpenConversation, pulse, hosts, runs: rawRuns, stats, chips, engine }: {
+export default function AgentsBoard({ hive, now, attention, onOpenConversation, pulse, hosts, services = [], runs: rawRuns, stats, chips, engine }: {
   hive: ReturnType<typeof useHive>;
   now: number;
   attention: AttentionItem[];
   onOpenConversation: (session: string) => void;
   pulse: ReturnType<typeof usePulse>;
   hosts: ReturnType<typeof useHosts>["hosts"];
+  services?: HAService[];
   runs: ReturnType<typeof useCodingRuns>;
   stats: BoardStats;
   /** The header's facts about the engine: model, memory, graph. */
@@ -339,7 +342,22 @@ export default function AgentsBoard({ hive, now, attention, onOpenConversation, 
   const waiting = terms.filter((x) => x.state === "waiting");
   const needs = attention.filter((i) => i.level === "needs");
   const showToday = board.has("today");
-  const showSide = board.has("needs") || board.has("running") || board.has("automations") || board.has("conversations");
+  const todayEmpty = showToday && isTodayEmpty(now, noted);
+  const needsCount = needs.length + waiting.length;
+  const showHighlightsTop = board.has("needs") || board.has("running") || board.has("wellbeing") || board.has("finance") || (showToday && todayEmpty);
+  const showHighlightsDetail = (showToday && !todayEmpty) || board.has("automations") || board.has("conversations");
+  const showHighlights = showHighlightsTop || showHighlightsDetail;
+
+  const machines = useMemo(() => (hosts ?? []).filter((h) => h.kind !== "ha" && !h.parent), [hosts]);
+  const haClusters = useMemo(() => (hosts ?? []).filter((h) => h.kind === "ha"), [hosts]);
+  const liveMachines = machines.filter((h) => h.state === "live").length;
+  const haTotal = services.length || haClusters.length;
+  const haLive = services.length
+    ? services.filter((s) => s.state === "active").length
+    : haClusters.filter((h) => h.state === "live").length;
+  const [todayTokN, todayTokU] = bigK(stats.usage?.today ?? 0);
+  const successPct = fin ? `${Math.round((all.done / fin) * 100)}%` : "—";
+  const heapMB = Math.round((pulse.heap ?? 0) / 1048576);
 
   return (
     <div className="ab" data-testid="dashboard" data-view="day">
@@ -376,31 +394,75 @@ export default function AgentsBoard({ hive, now, attention, onOpenConversation, 
         <button type="button" className="ab-btn ink" onClick={() => navigate(PATHS.coding)}><PlusIcon size={15} />{bt("New run")}</button>
       </header>
 
-      <TodayCards
-        showWellbeing={board.has("wellbeing")}
-        showFinance={board.has("finance")}
-        onUnpinWellbeing={() => board.unpin("wellbeing")}
-        onUnpinFinance={() => board.unpin("finance")}
-      />
+      {/* ── 1. Superleo Stats ── */}
+      <section className="ab-sec" aria-label="Superleo">
+        <div className="ab-sec-h">
+          <h2>Superleo</h2>
+          <span className={`ab-pill${pulse.live ? " live" : ""}`}>{pulse.live ? t("Burning") : t("Idle")}</span>
+          {win && <span className="ab-pill">{t(`${plan.cli} plan`)} {Math.round(win.percent)}%</span>}
+          <span className="ab-sp" />
+          <span className="ab-sec-meta">CPU {pulse.cpu.toFixed(0)}% · {heapMB} MB · {pulse.goroutines} gr</span>
+        </div>
+        <div className="ab-kpi-grid">
+          <div className="ab-st">
+            <div className="ab-st-k"><span className="ab-ico"><Activity size={14} /></span>{t("Tokens")}<span className="ab-chip mute">{t("today")} {todayTokN}{todayTokU}</span></div>
+            <div className="ab-st-v">{tokN}<small>{tokU}</small></div>
+            <div className="ab-st-sub">{fmtK(stats.usage?.modelTurns ?? 0)} {t("turns")} · {pulse.calls} {t("tool calls")}</div>
+          </div>
+          <div className="ab-st ab-st-btn" role="button" tabIndex={0} onClick={() => navigate(PATHS.coding)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(PATHS.coding); } }}>
+            <div className="ab-st-k"><span className="ab-ico"><TerminalIcon size={14} /></span>{t("Runs · 30d")}{change !== null && <span className={`ab-chip ${change >= 0 ? "up" : "dn"}`}>{change >= 0 ? "↗" : "↘"}{Math.abs(change)}%</span>}</div>
+            <div className="ab-st-v">{all.n30}<small> · {successPct}</small></div>
+            <div className="ab-st-sub">{t("Avg run")} {fmtDur(all.avg)} · {all.done} {t("done")}{all.failed ? ` · ${all.failed} ${t("failed")}` : ""}</div>
+          </div>
+          <div className="ab-st ab-st-btn" role="button" tabIndex={0} onClick={() => navigate(PATHS.knowledge)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(PATHS.knowledge); } }}>
+            <div className="ab-st-k"><span className="ab-ico"><Brain size={14} /></span>{t("Memory")}<span className="ab-chip mute">{stats.memoryMode || t("local brain")}</span></div>
+            <div className="ab-st-v">{stats.graph?.nodes !== undefined ? stats.graph.nodes.toLocaleString() : "—"}<small> {t("nodes")}</small></div>
+            <div className="ab-st-sub">{stats.graph?.edges !== undefined ? `${stats.graph.edges.toLocaleString()} ${t("edges")}` : "—"}{stats.engineLabel ? ` · ${stats.engineLabel}` : ""}</div>
+          </div>
+          <div className="ab-st ab-st-btn" role="button" tabIndex={0} onClick={() => navigate(PATHS.mcp)} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); navigate(PATHS.mcp); } }}>
+            <div className="ab-st-k"><span className="ab-ico"><Wrench size={14} /></span>MCP &amp; {t("Skills")}<span className="ab-chip mute">{stats.inv.skills} {t("skills")}</span></div>
+            <div className="ab-st-v">{stats.inv.mcpTools}<small> {t("tools")}</small></div>
+            <div className="ab-st-sub">{stats.inv.mcp} MCP {t("servers")} · {pulse.mcp} {t("mcp calls")}</div>
+          </div>
+        </div>
+      </section>
 
-      {(showToday || showSide) && (
-        <div className={`ab-main${showToday && showSide ? "" : " single"}`}>
-          {showToday && <DayColumn now={now} noted={noted} onUnpin={() => board.unpin("today")} />}
-          {showSide && (
-            <aside className="ab-side">
+      {/* ── 2. User Highlights ── */}
+      {showHighlights && (
+        <section className="ab-sec" aria-label={t("Highlights")}>
+          <div className="ab-sec-h">
+            <h2>{t("Highlights")}</h2>
+            {needsCount > 0 && <span className="ab-pill live">{needsCount} {bt("Needs you").toLowerCase()}</span>}
+          </div>
+          {showHighlightsTop && (
+            <div className="ab-hl-top">
               {board.has("needs") && <NeedsYou now={now} needs={needs} waiting={waiting} onUnpin={() => board.unpin("needs")} />}
               {board.has("running") && <RunningNow now={now} tasks={hive.tasks} runs={runs} terms={terms} onUnpin={() => board.unpin("running")} />}
+              <TodayCards
+                bare
+                showWellbeing={board.has("wellbeing")}
+                showFinance={board.has("finance")}
+                onUnpinWellbeing={() => board.unpin("wellbeing")}
+                onUnpinFinance={() => board.unpin("finance")}
+              />
+              {showToday && todayEmpty && <DayColumn now={now} noted={noted} onUnpin={() => board.unpin("today")} />}
+            </div>
+          )}
+          {showHighlightsDetail && (
+            <div className="ab-hl-detail">
+              {showToday && !todayEmpty && <DayColumn now={now} noted={noted} onUnpin={() => board.unpin("today")} />}
               {board.has("automations") && <TodayAutomations now={now} onUnpin={() => board.unpin("automations")} />}
               {board.has("conversations") && <RecentConversations onOpenConversation={onOpenConversation} onUnpin={() => board.unpin("conversations")} />}
-            </aside>
+            </div>
           )}
-        </div>
+        </section>
       )}
 
-      {board.has("agents") && (
-        <section className="ab-agents" aria-label={t("Agents")}>
-          <div className="ab-sec-h">
-            <h2>{t("Agents")}</h2>
+      {/* ── 3. Cluster Status ── */}
+      <section className="ab-sec ab-cluster" aria-label={t("Cluster")}>
+        <div className="ab-sec-h">
+          <h2>{t("Cluster")}</h2>
+          {board.has("agents") && (
             <div className="ab-tabs" role="tablist">
               {(["all", "working", "idle", "remote"] as Tab[]).map((k) => (
                 <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? "on" : ""} onClick={() => setTab(k)}>
@@ -408,15 +470,84 @@ export default function AgentsBoard({ hive, now, attention, onOpenConversation, 
                 </button>
               ))}
             </div>
-            <div className="ab-figs" aria-label={t("Runs · 30d")}>
-              <span title={t("{w} this week · {pw} the week before", { w: weeks.w, pw: weeks.pw })}><em>{t("Online")}</em>{online}/{cards.length}</span>
-              <span title={t("{w} this week · {pw} the week before", { w: weeks.w, pw: weeks.pw })}><em>{t("Runs · 30d")}</em>{all.n30}{change !== null && <i className={change >= 0 ? "up" : "dn"}>{change >= 0 ? "↗" : "↘"}{Math.abs(change)}%</i>}</span>
-              <span title={t("{f} failed · {c} cancelled", { f: all.failed, c: all.cancelled })}><em>{t("Success")}</em>{fin ? `${Math.round((all.done / fin) * 100)}%` : "—"}</span>
-              <span title={t("all time · {n} turns today", { n: fmtK(stats.usage?.modelTurns ?? 0) })}><em>{t("Tokens")}</em>{tokN}{tokU}</span>
-              {win && <span><em>{t(`${plan.cli} plan`)}</em>{Math.round(win.percent)}%</span>}
-            </div>
-            <button type="button" className="ab-unpin" onClick={() => board.unpin("agents")} title={t("Unpin")} aria-label={t("Unpin")}><PinOffIcon size={13} /></button>
+          )}
+          <div className="ab-figs" aria-label={t("Cluster")}>
+            {machines.length > 0 && <span><em>{t("Machines")}</em>{liveMachines}/{machines.length}</span>}
+            <span><em>{t("Agents")}</em>{online}/{cards.length}</span>
+            {haTotal > 0 && <span><em>HA</em>{haLive}/{haTotal}</span>}
           </div>
+          {board.has("agents") && <button type="button" className="ab-unpin" onClick={() => board.unpin("agents")} title={t("Unpin")} aria-label={t("Unpin")}><PinOffIcon size={13} /></button>}
+        </div>
+
+        {machines.length > 0 && (
+          <div className="ab-nodes">
+            {machines.map((h) => {
+              const visibleAgents = h.agents.filter((a) => !isStandby(a));
+              const core = h.agents.some(isCore);
+              const title = core && h.kind === "mac" ? t("this Mac") : h.name;
+              const meta = [h.os && h.arch ? `${h.os}/${h.arch}` : h.os || "", h.addresses?.[0] || ""].filter(Boolean).join(" · ");
+              return (
+                <button key={h.id} type="button" className={`ab-node${h.state !== "live" ? " off" : ""}`} onClick={() => show("host", h.id)}>
+                  <div className="ab-node-h">
+                    <span className={`ab-node-dot ${h.state === "live" ? "live" : "off"}`} />
+                    <ServerIcon size={13} className="ab-node-ico" />
+                    <span className="ab-node-nm">{title}</span>
+                    {h.kind && <span className="ab-tag">{h.kind}</span>}
+                  </div>
+                  {meta && <div className="ab-node-meta">{meta}</div>}
+                  {visibleAgents.length > 0 && (
+                    <div className="ab-node-ags">
+                      {visibleAgents.slice(0, 6).map((a) => {
+                        const st = a.activity || a.state;
+                        const busy = isBusy(st);
+                        const gone = h.state === "lost" || isGone(st);
+                        return (
+                          <span key={`${a.kind}:${a.name}`} className={`ab-node-ag${busy ? " work" : gone ? " off" : ""}`}>
+                            <i />{a.name.replace(/^superleo-/, "")}
+                          </span>
+                        );
+                      })}
+                      {visibleAgents.length > 6 && <span className="ab-node-ag more">+{visibleAgents.length - 6}</span>}
+                    </div>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {(services.length > 0 || haClusters.length > 0) && (
+          <div className="ab-ha-strip">
+            {services.length > 0
+              ? services.map((s) => {
+                const ready = s.standbys.filter((x) => x.ready).length;
+                const cls = s.state === "active" ? "ok" : s.state === "degraded" ? "warn" : "bad";
+                return (
+                  <div key={s.name} className={`ab-ha-pill ${cls}`}>
+                    <ShieldCheckIcon size={13} />
+                    <b>{s.name}</b>
+                    <span>{s.active || t("down")}</span>
+                    {s.vip && <em>{s.vip}</em>}
+                    {s.standbys.length > 0 && <em>{ready}/{s.standbys.length} standby</em>}
+                  </div>
+                );
+              })
+              : haClusters.map((h) => {
+                const cls = h.state === "live" ? "ok" : h.state === "lost" ? "bad" : "warn";
+                const agNames = h.agents.map((a) => a.name).join(", ");
+                return (
+                  <button key={h.id} type="button" className={`ab-ha-pill ${cls}`} onClick={() => show("host", h.id)}>
+                    <ShieldCheckIcon size={13} />
+                    <b>{h.name}</b>
+                    <span>{h.on ? `on ${h.on}` : h.state}</span>
+                    {agNames && <em>{agNames}</em>}
+                  </button>
+                );
+              })}
+          </div>
+        )}
+
+        {board.has("agents") && (
           <div className="ab-grid">
             {shown.map((c) => (
               <AgentCard key={c.key} c={c} now={now}
@@ -424,8 +555,8 @@ export default function AgentsBoard({ hive, now, attention, onOpenConversation, 
                 onTalk={() => (c.kind === "queen" ? askQueen() : c.kind === "worker" ? show("worker", c.agent?.name ?? c.name) : show("agent", `${c.agent?.name ?? c.name}.${c.agent?.via || c.host?.name || ""}`))} />
             ))}
           </div>
-        </section>
-      )}
+        )}
+      </section>
 
       {board.has("engine") && engine && (
         <section className="ab-engine" aria-label={t("Engine")}>

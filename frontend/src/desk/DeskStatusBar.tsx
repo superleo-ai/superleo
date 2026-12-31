@@ -74,6 +74,10 @@ export default function DeskStatusBar({ status, loading, codingRuns }: { status:
   const hiveName = m?.joined ? hiveHost(m.hive) : served ? location.host : t("This {machine}", { machine: t(machine) });
   const workers = useWorkers();
   const machines = hosts ? hosts.filter((h) => h.state === "live").length : 0;
+  const activeCLIs = hosts
+    ? hosts.reduce((n, h) => n + h.agents.filter((a) => a.kind === "cli" && (a.state === "working" || a.state === "waiting")).length, 0)
+    : 0;
+  const totalRunning = runtime.active + codingRuns + activeCLIs;
   return <footer className="dk-statusbar" aria-label={t("Status bar")}>
     <span className="dk-status-connection" title={error || undefined} data-testid="status-hive">
       <i className={`dk-status-dot${disconnected || !loading && !status?.ready ? " bad" : loading ? " pending" : ""}`}/>
@@ -90,7 +94,7 @@ export default function DeskStatusBar({ status, loading, codingRuns }: { status:
     <span className="dk-status-spacer"/>
     {machines > 0 && <span className="dk-status-workers" data-testid="status-machines"><HexagonIcon size={12}/>{machines === 1 ? t("1 machine online") : t("{count} machines online",{count:machines})}</span>}
     {workers.list.length > 0 && <span className="dk-status-workers" title={workers.list.map((w) => `${w.name} · ${w.host}`).join("\n")}><HexagonIcon size={12}/>{t("{live}/{total} workers online",{live:workers.up,total:workers.list.length})}</span>}
-    <span className="dk-status-runs"><BotIcon size={12}/>{runtime.active + codingRuns > 0 ? t("{count} running",{count:runtime.active+codingRuns}) : t("Idle")}</span>
+    <span className="dk-status-runs"><BotIcon size={12}/>{totalRunning > 0 ? t("{count} running",{count:totalRunning}) : t("Idle")}</span>
     <span className="dk-status-tools" title={t("Connected MCP tools")}>MCP {status?.mcp ?? 0} · {t("{count} tools",{count:status?.mcpTools ?? 0})}</span>
   </footer>;
 }

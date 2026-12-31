@@ -281,6 +281,7 @@ export function screen(w: number, h: number, px = 256, holo = false) {
   m.userData.isScreen = true;
   m.userData.holo = holo;
   m.userData.w = w;
+  m.userData.h = h;
   const caret = new THREE.Mesh(geo("caret", () => new THREE.PlaneGeometry(1, 1)), new THREE.MeshBasicMaterial({ color: holo ? 0x2f6bff : 0x5b8dff, toneMapped: false, ...see }));
   caret.visible = false;
   caret.raycast = () => {};

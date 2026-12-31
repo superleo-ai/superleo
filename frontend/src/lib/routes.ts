@@ -56,6 +56,7 @@ export const taskPath = (id: string) => `/hive/tasks/${id}`;
 export function attentionPath(item: { kind: string; open?: string; ref?: string }): string {
   if (item.kind === "failed" && item.ref) return taskPath(item.ref);
   if (item.open === "agents") return PATHS.agents + (item.ref ? `?agent=${encodeURIComponent(item.ref)}` : "");
+  if (item.kind === "limit" || item.kind === "terminal") return PATHS.coding;
   if (item.open === "coding") return PATHS.coding + (item.ref ? `?run=${encodeURIComponent(item.ref)}` : "");
   if (item.kind === "reminder") return PATHS.routines;
   if (item.open === "records") return PATHS.schedule;

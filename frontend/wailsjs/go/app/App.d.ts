@@ -51,6 +51,8 @@ export function CCSessions():Promise<Array<app.CCSession>>;
 
 export function CLIActivityAll():Promise<Record<string, Record<string, app.CLIActivity>>>;
 
+export function CLIPlanStatus(arg1:string):Promise<app.CLIPlanStatus>;
+
 export function CLIRunDetail(arg1:string):Promise<app.CLIRun>;
 
 export function CLIRuns():Promise<Array<app.CLIRun>>;
@@ -85,11 +87,49 @@ export function CheckRemoteAgents():Promise<Array<app.RemoteAgentStatus>>;
 
 export function ClearNotifications():Promise<Record<string, any>>;
 
+export function CodingFleet():Promise<app.CodingFleetView>;
+
+export function CodingGitBranches(arg1:string):Promise<Array<app.CodingGitBranch>>;
+
+export function CodingGitCheckout(arg1:string,arg2:string,arg3:boolean,arg4:string):Promise<void>;
+
+export function CodingGitCommit(arg1:string,arg2:string,arg3:boolean,arg4:boolean):Promise<app.CodingGitCommitResult>;
+
+export function CodingGitCreatePR(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean):Promise<app.CodingGitPR>;
+
+export function CodingGitDiff(arg1:string,arg2:string,arg3:string,arg4:string):Promise<app.CodingGitDiffResult>;
+
+export function CodingGitDraftCommit(arg1:string):Promise<string>;
+
+export function CodingGitPush(arg1:string):Promise<string>;
+
+export function CodingGitRevert(arg1:string,arg2:string,arg3:boolean):Promise<void>;
+
+export function CodingGitStage(arg1:string,arg2:Array<string>,arg3:boolean):Promise<void>;
+
+export function CodingGitStatus(arg1:string,arg2:string):Promise<app.CodingGitSnapshot>;
+
+export function CodingListFiles(arg1:string,arg2:string):Promise<Array<string>>;
+
+export function CodingOpenIn(arg1:string,arg2:string):Promise<void>;
+
+export function CodingOpenTargets():Promise<Array<app.CodingOpenTarget>>;
+
+export function CodingProjects():Promise<Array<app.CodingProject>>;
+
 export function CodingSessionImage(arg1:string,arg2:string,arg3:string,arg4:string):Promise<string>;
 
 export function CodingSessionLog(arg1:string,arg2:string,arg3:string):Promise<app.SessionLog>;
 
 export function CodingSessions():Promise<Array<app.CodingSession>>;
+
+export function CodingWorktreeCreate(arg1:string,arg2:string,arg3:string):Promise<app.CodingWorktreeInfo>;
+
+export function CodingWorktreeList(arg1:string):Promise<Array<app.CodingWorktreeInfo>>;
+
+export function CodingWorktreeMerge(arg1:string,arg2:string,arg3:boolean):Promise<string>;
+
+export function CodingWorktreeRemove(arg1:string,arg2:boolean):Promise<void>;
 
 export function ContinueDebate(arg1:string):Promise<debate.Debate>;
 
@@ -110,6 +150,8 @@ export function DebateDetail(arg1:string):Promise<debate.Debate>;
 export function Debates():Promise<Array<debate.Debate>>;
 
 export function DeleteApprovalRule(arg1:string):Promise<Record<string, any>>;
+
+export function DeleteCLIThread(arg1:string,arg2:boolean):Promise<void>;
 
 export function DeleteChannel(arg1:string):Promise<void>;
 
@@ -133,6 +175,8 @@ export function DesktopStatus():Promise<backend.DesktopStatus>;
 
 export function DetectAgents():Promise<Array<app.DetectedAgent>>;
 
+export function DisconnectLinkedMachine(arg1:string):Promise<app.CodingFleetView>;
+
 export function Doctor():Promise<backend.DoctorReport>;
 
 export function EarlierChat(arg1:string):Promise<Array<backend.ChatTurn>>;
@@ -155,6 +199,8 @@ export function FinanceTopics(arg1:string,arg2:string,arg3:number):Promise<any>;
 
 export function FinishOnboarding(arg1:string,arg2:boolean):Promise<void>;
 
+export function FleetOverview():Promise<app.FleetOverviewData>;
+
 export function FlowLines(arg1:string):Promise<Array<string>>;
 
 export function FlowTrace(arg1:string):Promise<Array<string>>;
@@ -170,6 +216,12 @@ export function GetSettings():Promise<backend.Settings>;
 export function GetStatus():Promise<Record<string, any>>;
 
 export function GraphView():Promise<Record<string, any>>;
+
+export function HandoffCLIThread(arg1:string,arg2:string,arg3:string,arg4:string):Promise<app.CLIRun>;
+
+export function HandoffCodingSession(arg1:app.HandoffRequest):Promise<app.HandoffResult>;
+
+export function HandoffPreview(arg1:string,arg2:string):Promise<app.HandoffPreviewInfo>;
 
 export function HiveKit():Promise<backend.WorkerKit>;
 
@@ -224,6 +276,8 @@ export function ImportPastedFile(arg1:string,arg2:string):Promise<string>;
 export function InstallMCPServer(arg1:string,arg2:string,arg3:Array<string>,arg4:Record<string, string>):Promise<string>;
 
 export function InstallMCPURLServer(arg1:string,arg2:string,arg3:string,arg4:Record<string, string>):Promise<string>;
+
+export function InstallRemoteAgentSSH(arg1:app.SSHInstallRequest):Promise<app.SSHInstallResult>;
 
 export function InstallSkill(arg1:string,arg2:string):Promise<string>;
 
@@ -335,11 +389,15 @@ export function PickDirectory(arg1:string):Promise<string>;
 
 export function PickFiles():Promise<Array<string>>;
 
+export function PinCodingProject(arg1:string):Promise<app.CodingProject>;
+
 export function PostNotification(arg1:app.PostNotificationRequest):Promise<app.PostedNotification>;
 
 export function Presence():Promise<app.CCPresence>;
 
 export function PreviewPrompt(arg1:string,arg2:string):Promise<backend.PromptPreview>;
+
+export function ProbeSSHMachine(arg1:string):Promise<app.SSHMachineProbe>;
 
 export function ProxyStatus():Promise<backend.ProxyState>;
 
@@ -435,6 +493,8 @@ export function SetAway(arg1:boolean):Promise<app.CCPresence>;
 
 export function SetBrowserMode(arg1:string):Promise<void>;
 
+export function SetCodingToolEnabled(arg1:string,arg2:boolean):Promise<app.CodingFleetView>;
+
 export function SetCodingToolsEnabled(arg1:boolean):Promise<app.CodingTools>;
 
 export function SetDashboardCron(arg1:string,arg2:string):Promise<Record<string, any>>;
@@ -475,6 +535,8 @@ export function StandingWakes(arg1:number):Promise<Array<app.WakeMark>>;
 
 export function StartCLIRun(arg1:string,arg2:string,arg3:string,arg4:string,arg5:boolean):Promise<app.CLIRun>;
 
+export function StartCodingThread(arg1:app.CodingThreadStart):Promise<app.CLIRun>;
+
 export function StartDebate(arg1:debate.Request):Promise<debate.Debate>;
 
 export function StartImplementReview(arg1:debate.ImplementReviewRequest):Promise<debate.ImplementReview>;
@@ -494,6 +556,18 @@ export function TaskTrack(arg1:string,arg2:number,arg3:number,arg4:boolean):Prom
 export function TaskTracks():Promise<Record<string, any>>;
 
 export function TaskUntrack(arg1:string):Promise<Record<string, any>>;
+
+export function TermClose(arg1:string):Promise<void>;
+
+export function TermList():Promise<Array<app.TermSession>>;
+
+export function TermReadBuffer(arg1:string):Promise<string>;
+
+export function TermResize(arg1:string,arg2:number,arg3:number):Promise<void>;
+
+export function TermStart(arg1:string,arg2:number,arg3:number):Promise<app.TermSession>;
+
+export function TermWrite(arg1:string,arg2:string):Promise<void>;
 
 export function TestChannel(arg1:string):Promise<app.ChannelTestResult>;
 
@@ -523,9 +597,13 @@ export function UnlinkSuperLeo(arg1:string):Promise<void>;
 
 export function UnpairDevice(arg1:string):Promise<void>;
 
+export function UnpinCodingProject(arg1:string):Promise<void>;
+
 export function UnreadNotifications():Promise<number>;
 
 export function Upcoming():Promise<Array<app.UpcomingItem>>;
+
+export function UpdateRemoteMachineCLIs(arg1:string,arg2:Array<string>):Promise<app.CodingFleetView>;
 
 export function WakeStandingAgent(arg1:string,arg2:string):Promise<void>;
 
@@ -542,3 +620,5 @@ export function WellbeingTrend(arg1:string,arg2:number):Promise<any>;
 export function WorkerKit(arg1:string):Promise<backend.WorkerKit>;
 
 export function WorkspaceAbsPath(arg1:string):Promise<string>;
+
+export function WorkspaceSnapshot(arg1:string):Promise<app.WorkspaceSnapshot>;

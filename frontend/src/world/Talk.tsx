@@ -84,10 +84,14 @@ export default function Talk({ who, placeholder }: { who: Talker; placeholder: s
   const [lines, setLines] = useState<Line[]>(() => threads.get(key)?.lines ?? []);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(() => waiting.get(key) ?? "");
-  // The queen's answer so far, as it streams.
+  // The queen's or coding CLI's answer so far, as it streams.
   const [streamed, setStreamed] = useState("");
+  const [liveThought, setLiveThought] = useState("");
+  const [liveTools, setLiveTools] = useState<string[]>([]);
   const raw = useRef("");
   const live = useRef("");
+  const cliToolsRef = useRef<string[]>([]);
+  const earlyEvents = useRef(new Map<string, any[]>());
   // The same request, as state: the card for the turn in progress follows it.
   const [liveReq, setLiveReq] = useState("");
   // What this card just sent, until SendChat names its request.
@@ -99,7 +103,15 @@ export default function Talk({ who, placeholder }: { who: Talker; placeholder: s
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
 
-  useEffect(() => { setLines(threads.get(key)?.lines ?? []); setBusy(waiting.get(key) ?? ""); setStreamed(""); raw.current = ""; }, [key]);
+  useEffect(() => {
+    setLines(threads.get(key)?.lines ?? []);
+    setBusy(waiting.get(key) ?? "");
+    setStreamed("");
+    setLiveThought("");
+    setLiveTools([]);
+    raw.current = "";
+    cliToolsRef.current = [];
+  }, [key]);
   // Another mount of this conversation (the card, then its maximized form)
   // changed it: take what it has.
   useEffect(() => {
@@ -200,25 +212,75 @@ export default function Talk({ who, placeholder }: { who: Talker; placeholder: s
     return () => offs.forEach((f) => typeof f === "function" && f());
   }, [key]);
 
-  // A coding run answers when it ends. The end can arrive before StartCLIRun
-  // or FollowUpCLIRun has returned the run's id — a short answer often does —
-  // so ends that match no run yet are kept until the id is known.
+  // A coding run streams live events (delta/thought/tool/result/text) while it
+  // runs, and settles when cli:run finishes. Events or finishes can arrive
+  // before StartCLIRun / FollowUpCLIRun returns the run's id, so early events
+  // are buffered by run id until the id is known.
   const ended = useRef(new Map<string, any>());
   const answered = useRef(new Set<string>());
+  const applyCLIEvent = (e: any) => {
+    if (!e || !alive.current) return;
+    const kind = String(e.kind ?? "");
+    if (kind === "delta" && e.text) {
+      raw.current += String(e.text);
+      setStreamed(raw.current);
+      setBusy(t("Working…"));
+    } else if (kind === "text" && e.text) {
+      const txt = String(e.text);
+      if (txt && txt !== raw.current) {
+        raw.current = txt;
+        setStreamed(txt);
+      }
+    } else if (kind === "thought" && e.text) {
+      const th = String(e.text);
+      setLiveThought((cur) => (cur ? cur + th : th));
+    } else if (kind === "tool" && e.tool) {
+      const detail = e.detail ? " " + String(e.detail).replace(/\s+/g, " ").trim().slice(0, 80) : "";
+      const label = `${String(e.tool)}${detail}`;
+      cliToolsRef.current = [...cliToolsRef.current.slice(-24), label];
+      setLiveTools(cliToolsRef.current);
+      setBusy(t("Using {tool}…", { tool: String(e.tool) }));
+    } else if (kind === "result") {
+      setBusy(t("Working…"));
+    }
+  };
   const finish = (r: any) => {
     if (answered.current.has(r.id)) return;
     answered.current.add(r.id);
+    const tools = [...cliToolsRef.current];
+    const fallback = raw.current.trim();
+    raw.current = "";
+    cliToolsRef.current = [];
+    setStreamed("");
+    setLiveThought("");
+    setLiveTools([]);
     setBusy("");
-    push({ who: "it", text: String(r.summary || r.error || r.state), bad: r.state !== "done" });
+    push({ who: "it", text: String(r.summary || fallback || r.error || r.state), bad: r.state !== "done", tools: tools.length ? tools : undefined });
   };
   useEffect(() => {
     if (who.kind !== "cli") return;
-    return EventsOn("cli:run", (r: any) => {
-      if (!r?.id || r.state === "running") return;
-      const th = threads.get(key);
-      if (th?.run === r.id) finish(r);
-      else ended.current.set(r.id, r);
-    }) as unknown as () => void;
+    const offs = [
+      EventsOn("cli:event", (p: any) => {
+        if (!p?.run || !p?.event) return;
+        const th = threads.get(key);
+        if (th?.run === p.run) {
+          applyCLIEvent(p.event);
+        } else {
+          const buf = earlyEvents.current.get(p.run) ?? [];
+          if (buf.length < 200) {
+            buf.push(p.event);
+            earlyEvents.current.set(p.run, buf);
+          }
+        }
+      }),
+      EventsOn("cli:run", (r: any) => {
+        if (!r?.id || r.state === "running") return;
+        const th = threads.get(key);
+        if (th?.run === r.id) finish(r);
+        else ended.current.set(r.id, r);
+      }),
+    ];
+    return () => offs.forEach((f) => typeof f === "function" && f());
   }, [key]);
 
   const send = async () => {
@@ -252,16 +314,33 @@ export default function Talk({ who, placeholder }: { who: Talker; placeholder: s
         }
         case "cli": {
           const th = threads.get(key) ?? { lines: [] };
+          raw.current = "";
+          cliToolsRef.current = [];
+          setStreamed("");
+          setLiveThought("");
+          setLiveTools([]);
           const run: any = th.run ? await FollowUpCLIRun(th.run, s) : await StartCLIRun(who.agent, s, "", "", true);
           th.run = String(run.id);
           th.thread = String(run.thread);
           threads.set(key, th);
           setBusy(t("Working…"));
+          // Replay any live cli:event payloads that arrived before the RPC returned.
+          const buffered = earlyEvents.current.get(th.run);
+          if (buffered?.length) {
+            earlyEvents.current.delete(th.run);
+            buffered.forEach(applyCLIEvent);
+          }
           const early = ended.current.get(th.run);
           if (early) { ended.current.delete(th.run); finish(early); break; }
           // Or it ended with no event this view saw: ask once.
           if (run.state && run.state !== "running") { finish(run); break; }
-          CLIRunDetail(th.run).then((d: any) => { if (d && d.state && d.state !== "running") finish(d); }).catch(() => {});
+          CLIRunDetail(th.run).then((d: any) => {
+            if (!d) return;
+            if (Array.isArray(d.events) && d.events.length && !raw.current && cliToolsRef.current.length === 0) {
+              d.events.forEach(applyCLIEvent);
+            }
+            if (d.state && d.state !== "running") finish(d);
+          }).catch(() => {});
           break;
         }
         case "bee": {
@@ -318,8 +397,27 @@ export default function Talk({ who, placeholder }: { who: Talker; placeholder: s
               : <div key={i} className={`wt-line wt-plain wt-${l.who}${l.bad ? " bad" : ""}`}>{l.who === "you" ? <SentMessage content={l.text} /> : l.text}</div>,
           ])}
           {liveReq && browser(liveReq, true)}
-          {streamed && <div className="wt-line wt-it"><Response>{streamed}</Response></div>}
-          {busy && (!streamed || busy !== t("Thinking…")) && <p className="wt-line wt-it wt-busy">{busy} <Waited remote={who.kind === "agent" || who.kind === "worker"} /></p>}
+          {(liveTools.length > 0 || liveThought || streamed) && (
+            <div className="wt-line wt-it wt-streaming">
+              {liveTools.length > 0 && (
+                <div className="wt-tools">
+                  {liveTools.slice(-8).map((tool, n) => <div key={n}>⚙ {tool}</div>)}
+                </div>
+              )}
+              {liveThought && (
+                <details className="wt-thought">
+                  <summary>{t("Thinking…")}</summary>
+                  <pre>{liveThought.slice(-1600)}</pre>
+                </details>
+              )}
+              {streamed && <Response>{streamed}</Response>}
+            </div>
+          )}
+          {busy && (!streamed || busy !== t("Thinking…")) && (
+            <p className="wt-line wt-it wt-busy">
+              {busy} <Waited remote={who.kind === "agent" || who.kind === "worker" || (who.kind === "cli" && who.agent.includes("."))} />
+            </p>
+          )}
           <div ref={end} />
         </div>
       )}

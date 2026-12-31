@@ -16,8 +16,10 @@ import { along, movesOf, tripTime, turn, type Stand } from "./travel";
 import { getQueenName, queenTitle } from "../lib/queenName";
 import {
   LENSES, clip, clisOf, getClusterAccent, lensOf, queenLabel, sessionLine,
-  setClusterAccent, setHostBounds, short, svcTitle, termState, type WorldData,
+  setClusterAccent, setHostBounds, short, svcTitle, termState, toolName, type WorldData,
 } from "./clusterData";
+import { EventsOn } from "../../wailsjs/runtime";
+import { summarizeFleet } from "./fleetTelemetry";
 import {
   LIGHT, ROUTE, TRIMS, cable, flowRoutes, isHoloNight, ownDesk, paint, pedestal, plug, setHoloNight,
   setLight, workstation, wrench, type DeskLight, type Screen,
@@ -34,6 +36,8 @@ export { LENSES, clisOf, lensOf, sessionLine, setClusterAccent, type WorldData }
 const coreAt0 = () => new THREE.Vector3(0, 0, -2.2);
 
 type Work = { node: THREE.Mesh; curve: THREE.Curve<THREE.Vector3>; t: number; back: boolean; state: string; to: THREE.Object3D | null };
+
+let detachLiveScreens: (() => void) | null = null;
 
 export const cluster: District<WorldData> = {
   key: "cluster", title: "", at: [0, 0], size: [90, 90], bare: true,
@@ -216,7 +220,7 @@ export const cluster: District<WorldData> = {
     }
     const boardBar = projector(4.6, 0.3);
     boardBar.position.y = 2.2;
-    const boardScreen = screen(5, 3, 640, true);
+    const boardScreen = screen(5, 3, 1024, true);
     boardScreen.mesh.position.set(0, 2.45 + 1.5, 0);
     board.add(boardBar, beam(2.28, 2.45, 4.2, 5), boardScreen.mesh, contact(6.5, 2, 0.14));
     board.position.set(-3.5, 0, -19);
@@ -364,9 +368,123 @@ export const cluster: District<WorldData> = {
       displays.set(sc, { title, status, lines, busy, sig });
       paint(sc, title, status, lines, busy, true);
     };
-    /** A robot's own screen: its name and what it is doing. */
-    const deskSay = (r: THREE.Object3D, n: string, status: string, st: RobotState) =>
-      show(r.userData.ownScreen as Screen | undefined, n, status, [], st === "work");
+
+    // Real-time streaming output buffers per agent for each robot's 3D desk hologram.
+    const runAgent = new Map<string, string>();
+    const deskMeta = new Map<string, { r: THREE.Object3D; title: string; status: string; st: RobotState }>();
+    const liveBuf = new Map<string, { lines: string[]; at: number }>();
+    const repaintPending = new Map<string, number>();
+
+    const pushStream = (agentId: string, kind: "delta" | "line", text: string) => {
+      if (!agentId || !text) return;
+      const cur = liveBuf.get(agentId) ?? { lines: [], at: 0 };
+      const lines = [...cur.lines];
+      if (kind === "delta") {
+        const parts = text.split("\n");
+        for (let i = 0; i < parts.length; i++) {
+          const piece = parts[i].replace(/\r/g, "");
+          if (i === 0 && lines.length > 0 && !lines[lines.length - 1].startsWith("▸ ") && !lines[lines.length - 1].startsWith("$ ")) {
+            lines[lines.length - 1] += piece;
+          } else if (piece.trim() || i > 0) {
+            lines.push(piece);
+          }
+        }
+      } else {
+        for (const raw of text.split("\n")) {
+          const clean = raw.replace(/\r/g, "").trim();
+          if (clean) lines.push(clip(clean, 56));
+        }
+      }
+      const trimmed = lines.filter((l) => l.trim() !== "").slice(-8);
+      liveBuf.set(agentId, { lines: trimmed, at: Date.now() });
+      const meta = deskMeta.get(agentId);
+      if (!meta || repaintPending.has(agentId)) return;
+      repaintPending.set(agentId, window.setTimeout(() => {
+        repaintPending.delete(agentId);
+        const latest = deskMeta.get(agentId);
+        const buf = liveBuf.get(agentId);
+        if (latest && buf) {
+          show(latest.r.userData.ownScreen as Screen | undefined, latest.title, latest.status, buf.lines.slice(-5), true);
+        }
+      }, 120));
+    };
+
+    detachLiveScreens?.();
+    const offCliEv = EventsOn("cli:event", (ev: any) => {
+      const runId = String(ev?.run ?? "");
+      const agentId = (runId && runAgent.get(runId)) || String(ev?.agent ?? "");
+      if (!agentId) return;
+      const k = String(ev?.kind ?? "");
+      if (k === "tool" && ev?.tool) {
+        const d = ev?.detail ? ` ${clip(String(ev.detail), 34)}` : "";
+        pushStream(agentId, "line", `▸ ${toolName(String(ev.tool))}${d}`);
+      } else if (k === "delta" && ev?.text) {
+        pushStream(agentId, "delta", String(ev.text));
+      } else if (k === "text" && ev?.text) {
+        pushStream(agentId, "line", String(ev.text));
+      } else if (k === "thought" && ev?.text) {
+        const cur = liveBuf.get(agentId);
+        if (!cur || cur.lines.length === 0) pushStream(agentId, "line", `… ${clip(String(ev.text), 46)}`);
+      } else if (k === "error" && ev?.text) {
+        pushStream(agentId, "line", `✗ ${clip(String(ev.text), 48)}`);
+      }
+    });
+    const offTaskEv = EventsOn("hive:task", (t: any) => {
+      const worker = String(t?.worker ?? "");
+      if (!worker || !deskMeta.has(worker)) return;
+      if (t?.state === "running") {
+        if (t?.tool) pushStream(worker, "line", `▸ ${toolName(String(t.tool))}`);
+        if (t?.live) pushStream(worker, "line", String(t.live).slice(-220));
+      }
+    });
+    detachLiveScreens = () => {
+      if (typeof offCliEv === "function") offCliEv();
+      if (typeof offTaskEv === "function") offTaskEv();
+      for (const timer of repaintPending.values()) window.clearTimeout(timer);
+      repaintPending.clear();
+    };
+
+    const deskLinesFor = (d: WorldData, n: string, host: string, act: CCActivity | undefined, st: RobotState): string[] => {
+      const agentId = host && host !== "core" ? `${n}.${host}` : n;
+      const nowMs = Date.now();
+      const buf = liveBuf.get(agentId);
+      if (buf && buf.lines.length > 0 && (st === "work" || nowMs - buf.at < 90_000)) {
+        return buf.lines.slice(-5);
+      }
+      const sess = d.fleet?.sessions?.find((s) => s.agentId === agentId && ((s.tail && s.tail.length > 0) || s.title));
+      const lines: string[] = [];
+      if (sess?.tail?.length) {
+        lines.push(...sess.tail.slice(-5));
+      } else if (sess?.title) {
+        lines.push(`$ ${clip(sess.title, 48)}`);
+        if (sess.tool) lines.push(`▸ ${toolName(sess.tool)}`);
+      }
+      if (lines.length === 0) {
+        const activeRun = d.runs.find((r) => r.state === "running" && (r.remote || "core") === host && (r.agent === n || r.agent === agentId));
+        if (activeRun?.prompt) lines.push(`$ ${clip(activeRun.prompt, 48)}`);
+        const termSess = (act?.sessions ?? []).filter((s) => s.state !== "idle").slice(0, 3);
+        for (const s of termSess) lines.push(sessionLine(s, n));
+      }
+      const fm = d.fleet?.agents?.find((x) => x.id === agentId);
+      if (fm?.limited && (!fm.resetsAt || fm.resetsAt * 1000 > nowMs)) {
+        const clk = fm.resetsAt ? new Date(fm.resetsAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+        const limLine = `${fm.plan ? `${fm.plan} · ` : ""}${fm.limitKind || "5h"} limit${clk ? ` (${clk})` : ""}`;
+        if (!lines.some((x) => x.includes("limit"))) lines.push(limLine);
+      }
+      if (lines.length === 0) {
+        const recent = d.runs.find((r) => (r.remote || "core") === host && (r.agent === n || r.agent === agentId));
+        if (recent?.prompt) lines.push(`$ ${clip(recent.prompt, 46)}`);
+      }
+      return lines.slice(-5);
+    };
+
+    /** A robot's own holographic desk screen: its name, status, and live streaming output lines. */
+    const deskSay = (r: THREE.Object3D, n: string, host: string, status: string, st: RobotState, d: WorldData, act?: CCActivity) => {
+      const agentId = host && host !== "core" ? `${n}.${host}` : n;
+      deskMeta.set(agentId, { r, title: n, status, st });
+      const lines = deskLinesFor(d, n, host, act, st);
+      show(r.userData.ownScreen as Screen | undefined, n, status, lines, st === "work");
+    };
     let blinkAt = 0;
 
     let calls = -1;
@@ -710,17 +828,25 @@ export const cluster: District<WorldData> = {
       const delegated = run.filter((t) => t.worker === `${n}.${host}` || t.worker === n || t.worker.startsWith(n + "."));
       const asks = asking.some((s) => s === `${n}.${host}` || s === n || s.startsWith(n + "."));
       const own = termState(term[n]);
+      const agentId = host && host !== "core" ? `${n}.${host}` : n;
+      const fm = d.fleet?.agents?.find((x) => x.id === agentId);
+      const sessProj = d.fleet?.sessions?.find((s) => s.agentId === agentId && s.project)?.project || "";
+      const limitActive = Boolean(fm?.limited && (!fm.resetsAt || fm.resetsAt * 1000 > Date.now()));
+      const limitClock = limitActive && fm?.resetsAt
+        ? new Date(fm.resetsAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false })
+        : "";
       // A named agent the process detector also sees run carries what that
       // CLI is doing.
       const said = a?.activity || a?.state;
       const st: RobotState = asks ? "wait"
         : live.length || delegated.length || own.work || (!term[n] && said === "working") ? "work"
-        : own.wait || (!term[n] && said === "waiting") ? "wait"
+        : own.wait || (!term[n] && said === "waiting") || limitActive ? "wait"
         // A failure is news for an hour, not until the next run: a week-old
         // usage-limit error is not what the agent is like now.
         : runs[0]?.state === "failed" && Date.now() - Date.parse(runs[0].started) < 3600e3 ? "fail" : said === "lost" ? "lost" : "idle";
       const status = asks ? translate("needs your OK") : live.length ? clip(live[0].prompt, 24) : delegated.length ? clip(delegated[0].prompt, 24)
-        : own.status || (st === "work" ? translate("working") : st === "wait" ? translate("waiting for you") : st === "fail" ? translate("failed")
+        : own.status || (limitActive ? `${sessProj ? `${sessProj} · ` : ""}${fm?.limitKind || "5h"} limit${limitClock ? ` ${limitClock}` : ""}`
+          : st === "work" ? translate("working") : st === "wait" ? translate("waiting for you") : st === "fail" ? translate("failed")
           : st === "lost" ? translate("not answering") : said === "configured" ? translate("configured") : translate("idle"));
       return { st, status, live: live.length };
     };
@@ -775,7 +901,7 @@ export const cluster: District<WorldData> = {
           busy ||= s.st === "work";
           setState(c.r, s.st);
           c.label.set(n, s.status, tone(s.st));
-          deskSay(c.r, n, s.status, s.st);
+          deskSay(c.r, n, p.via, s.status, s.st, d, term[n]);
         }
         const runsHere = d.runs.filter((r) => (r.remote || "core") === p.via);
         const liveHere = runsHere.filter((r) => r.state === "running");
@@ -786,11 +912,17 @@ export const cluster: District<WorldData> = {
         if (screens?.[0]) {
           const running = Object.keys(term);
           const ccOn = running.flatMap((c) => (term[c].sessions ?? []).filter((s) => s.state !== "idle").map((s) => ({ s, c })));
+          const limitedHere = (d.fleet?.agents ?? []).filter((x) => (x.machine || "core") === p.via && x.limited && (!x.resetsAt || x.resetsAt * 1000 > Date.now()));
+          const limitedLines = limitedHere.map((x) => {
+            const clk = x.resetsAt ? new Date(x.resetsAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false }) : "";
+            return `${x.cli} · ${x.limitKind || "5h"} limit${clk ? ` ${clk}` : ""}`;
+          });
           const said = [liveHere.length ? translate("{count} running", { count: liveHere.length }) : "",
-            ...running.filter((c) => term[c].working || term[c].waiting).slice(0, 2).map((c) => `${c} · ${termState(term[c]).status}`)].filter(Boolean);
+            ...running.filter((c) => term[c].working || term[c].waiting).slice(0, 2).map((c) => `${c} · ${termState(term[c]).status}`),
+            ...limitedLines.slice(0, 1)].filter(Boolean);
           const ready = m?.clis.size ?? 0;
           show(screens[0], p.host.name, p.host.state === "lost" ? translate("not answering") : said.length ? said.join(" · ") : translate(ready === 1 ? "1 agent ready" : "{count} agents ready", { count: ready }),
-            [...ccOn.slice(0, 4).map(({ s, c }) => `${c} · ${sessionLine(s, c)}`), ...(liveHere.length ? liveHere : ccOn.length ? [] : runsHere.slice(0, 4)).map((r) => `${r.agent}: ${r.prompt}`)],
+            [...ccOn.slice(0, 4).map(({ s, c }) => `${c} · ${sessionLine(s, c)}`), ...limitedLines, ...(liveHere.length ? liveHere : ccOn.length ? [] : runsHere.slice(0, 3)).map((r) => `${r.agent}: ${r.prompt}`)],
             liveHere.length > 0 || ccOn.some(({ s }) => s.state === "working"));
         }
         const pods = p.pods.length;
@@ -802,6 +934,29 @@ export const cluster: District<WorldData> = {
         v.label.set(hostTitle(p.host), status, p.host.state === "lost" ? "bad" : onNode || busy || liveHere.length ? "work" : "idle");
       }
 
+      // Build core's own terminal activity map from FleetOverview sessions so
+      // local CLIs on the dais (agy, codex, grok…) show exact project + tool.
+      const coreTerm: Record<string, CCActivity> = {};
+      for (const s of d.fleet?.sessions ?? []) {
+        if (s.machine || s.source === "superleo") continue;
+        const cur = coreTerm[s.cli] ?? { working: 0, waiting: 0, idle: 0, sessions: [], at: s.since || "" };
+        if (s.state === "working") cur.working++;
+        else if (s.state === "waiting") cur.waiting++;
+        else cur.idle++;
+        cur.sessions.push({
+          id: s.sessionId || s.convId || "",
+          project: s.project,
+          state: s.state === "working" ? "working" : s.state === "waiting" ? "waiting" : "idle",
+          wait: s.wait === "permission" ? "permission" : s.wait === "input" ? "input" : undefined,
+          tool: s.tool,
+          tools: s.tools ?? 0,
+          since: s.since || "",
+          started: s.since || "",
+          last: s.since || "",
+        });
+        coreTerm[s.cli] = cur;
+      }
+
       // Ghosts and the CLIs on the dais.
       for (const x of extras.values()) {
         const n = x.a.kind === "cli" ? cliName(x.a) : x.a.name;
@@ -810,10 +965,10 @@ export const cluster: District<WorldData> = {
           x.label.set(n, x.a.state === "standby" ? translate("standby") : translate("standby · not ready"), x.a.state === "standby" ? "idle" : "bad");
           continue;
         }
-        const s = crewState(d, n, "core", {}, x.a, run, asking);
+        const s = crewState(d, n, "core", coreTerm, x.a, run, asking);
         setState(x.r, s.st);
         x.label.set(n, s.status, tone(s.st));
-        deskSay(x.r, n, s.status, s.st);
+        deskSay(x.r, n, "core", s.status, s.st, d, coreTerm[n]);
       }
 
       // Services: what they run, at which address, and how they stand.
@@ -831,6 +986,10 @@ export const cluster: District<WorldData> = {
 
     return {
       update(d) {
+        for (const r of d.runs) {
+          const id = r.remote && !r.agent.includes(".") ? `${r.agent}.${r.remote}` : r.agent;
+          runAgent.set(r.id, id);
+        }
         const run = d.hive.tasks.filter((x) => x.state === "running");
         const failed = new Set(d.attention.filter((a) => a.kind === "failed" || a.kind === "lost").map((a) => a.title.split(" ")[0]));
         const asking = d.attention.filter((a) => a.kind === "approval").map((a) => a.title.split(" asks")[0].split(" · ")[0].trim());
@@ -992,7 +1151,7 @@ export const cluster: District<WorldData> = {
               const status = asks ? "needs your OK" : live.length ? clip(live[0].prompt, 24) : delegated.length ? clip(delegated[0].prompt, 24)
                 : own.status || (st === "fail" ? "failed" : "idle");
               c.label.set(n, status, st === "wait" ? "wait" : st === "work" ? "work" : st === "fail" ? "bad" : "idle");
-              deskSay(c.r, n, status, st);
+              deskSay(c.r, n, a.name, status, st, d, term[n]);
             });
             const runsHere = d.runs.filter((r) => (r.remote || "core") === a.name);
             const liveHere = runsHere.filter((r) => r.state === "running");
@@ -1068,7 +1227,7 @@ export const cluster: District<WorldData> = {
               setState(b.r, st);
               const said = asks ? translate("needs your OK") : delegated.length ? clip(delegated[0].prompt, 24) : own.status || translate("idle");
               b.label.set(n, said, st === "wait" ? "wait" : st === "work" ? "work" : "idle");
-              deskSay(b.r, n, said, st);
+              deskSay(b.r, n, rel.name, said, st, d, term[n]);
             });
             setLight(x.pad, busyHere ? "busy" : "idle");
             x.cable.setActive(run.some((t) => route(t.worker)?.curve === x!.cable.curve));
@@ -1127,9 +1286,41 @@ export const cluster: District<WorldData> = {
         setLight(core, live ? "busy" : "idle");
         const [s1, s2, s3] = core.userData.screens as Screen[];
         const fmt = (n: number) => (n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e3 ? (n / 1e3).toFixed(1) + "k" : String(Math.round(n)));
-        show(s1, translate("hive tokens"), `${fmt(d.meter.total.tokens)}`, [`${Math.round(d.meter.total.tokPerSec)} tok/s`, translate("{count} tool calls", { count: d.meter.total.calls })], d.meter.total.tokPerSec > 0.5);
-        show(s2, getQueenName().name, live ? translate("working") : translate("idle"), live ? [doing || translate("thinking…")] : [translate("say something below")], live);
-        show(s3, translate("orders out"), String(run.length), run.slice(0, 5).map((t) => `${short(t.worker)}: ${t.prompt}`), run.length > 0);
+        const fl = summarizeFleet(d);
+        show(
+          s1,
+          translate("fleet tokens"),
+          `${fmt(fl.totalTokens)}`,
+          [
+            d.meter.total.tokPerSec > 0.5
+              ? `${Math.round(d.meter.total.tokPerSec)} tok/s`
+              : `${fl.machinesOnline} ${translate("machines")} · ${fl.agentsTotal} ${translate("agents")}`,
+            translate("{count} tool calls", { count: fl.totalToolCalls }),
+            fl.codingRunsToday > 0 ? `${fl.codingRunsToday} ${translate("runs today")}` : `${fl.codingSessions} ${translate("coding sessions")}`,
+          ],
+          fl.anyWorking || fl.totalTokens > 0,
+        );
+        const s2Status = live
+          ? translate("working")
+          : fl.activeTasks > 0
+            ? `${fl.activeTasks} ${translate("working")}`
+            : fl.feed.length > 0
+              ? `${fl.codingSessions} ${translate("coding sessions")}`
+              : translate("idle");
+        const s2Lines = live
+          ? [doing || translate("thinking…")]
+          : fl.feed.length > 0
+            ? fl.feed.slice(0, 3).map((f) => `${f.label}: ${f.detail}`)
+            : [translate("say something below")];
+        show(s2, getQueenName().name, s2Status, s2Lines, live || fl.activeTasks > 0);
+        const s3Lines = fl.feed.slice(0, 5).map((f) => `${f.label}: ${f.detail}`);
+        show(
+          s3,
+          translate("fleet tasks"),
+          String(fl.activeTasks || fl.codingSessions),
+          s3Lines.length > 0 ? s3Lines : [translate("all quiet")],
+          fl.activeTasks > 0 || s3Lines.length > 0,
+        );
         // Marks over whatever needs you, each tied to the one it is about.
         const needs = d.attention.filter((a) => a.level === "needs");
         const bSig = JSON.stringify([needs.map((a) => [a.kind, a.ref, a.title]), workers.size, bees.size, machines.size, hostSig]);
@@ -1140,6 +1331,11 @@ export const cluster: District<WorldData> = {
           const cliRobot = (agent: string) => {
             const [cli, ...rest] = agent.split(".");
             const host = rest.join(".");
+            if (!host || host === "core") {
+              for (const x of extras.values()) {
+                if (x.a.kind === "cli" && cliName(x.a) === cli) return x.r;
+              }
+            }
             for (const [h, m] of machines) if (!host || h === host || h.startsWith(host)) { const c = m.clis.get(cli); if (c) return c.r; }
             for (const [h, x] of relays) if (!host || h === host || h.startsWith(host)) { const b = x.bots.get(cli); if (b) return b.r; }
             return null;
@@ -1150,6 +1346,16 @@ export const cluster: District<WorldData> = {
                 const asker = it.title.split(" asks")[0].split(" · ")[0].trim();
                 return asker === "SuperLeo" || asker === "queen" ? queen : cliRobot(asker) ?? queen;
               }
+              case "terminal": {
+                const ref = it.ref ?? "";
+                if (ref.startsWith("term:")) {
+                  const [mach, cli] = ref.slice(5).split("|");
+                  return cliRobot(mach ? `${cli}.${mach}` : cli);
+                }
+                return cliRobot(ref);
+              }
+              case "limit":
+                return cliRobot(it.ref ?? "");
               case "bee": case "report": return bees.get(it.ref ?? "")?.r ?? null;
               case "lost": return workers.get(it.ref ?? "")?.r ?? null;
               case "failed": {

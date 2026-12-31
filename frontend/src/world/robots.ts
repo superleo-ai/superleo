@@ -63,6 +63,7 @@ const bulbGeo = () => (bg ??= new THREE.SphereGeometry(0.08, 20, 14));
  */
 export function robot(kind: RobotKind, trim = accent) {
   const g = new THREE.Group();
+  g.userData.isRobot = true;
   // Satin white with a light clear coat; joints in a soft dark graphite.
   const shell = ownMat(SHELL, { rough: 0.4, clear: 0.6, clearRough: 0.22 });
   const joint = mat(JOINT, { rough: 0.38, metal: 0.25 });
@@ -251,7 +252,14 @@ export function pose(r: THREE.Object3D, t: number, reduced = false) {
     if (!still && u.rotor) (u.rotor as THREE.Object3D).rotation.y = k * (s === "lost" ? 0 : 18);
   } else {
     (u.base ??= r.position.y);
-    r.position.y = (u.base as number) + j.bob;
+    if (u.screenFrozen) {
+      j.bob = 0;
+      j.tilt = 0;
+      r.position.y = u.base as number;
+      if (!u.desk) r.rotation.z = 0;
+    } else {
+      r.position.y = (u.base as number) + j.bob;
+    }
   }
 }
 

@@ -19,7 +19,7 @@ import NotificationCenter, { NeedsYou } from "../components/NotificationCenter";
 import ThemePanel from "../canvas/ThemePanel";
 import { ChatFab, FabStack, ModeFab, SettingsFab } from "../components/Fabs";
 import { askToCompose } from "../lib/compose";
-import { openBrowserPanel, useBrowserPanelOpen } from "../lib/browser";
+import { closeBrowserPanel, openBrowserPanel, useBrowserPanelOpen } from "../lib/browser";
 import { useFeatures, viewShown } from "../lib/features";
 import "../canvas/canvas.css";
 import "./desk.css";
@@ -124,6 +124,19 @@ export default function DeskShell({ view, badges, children, overlay, onOpenConve
       navigate(path);
     };
     const theme = () => setTheming(true);
+    // Quick desktop shortcuts: ⌘1 Chat, ⌘2 Coding Workbench, ⌘, Settings.
+    const deskShortcut = (e: KeyboardEvent) => {
+      if (e.isComposing || e.keyCode === 229) return;
+      if (!e.metaKey || e.ctrlKey || e.altKey || e.shiftKey || e.repeat || e.defaultPrevented) return;
+      let target = "";
+      if (e.key === "1") target = PATHS.home;
+      else if (e.key === "2" && features?.coding !== false) target = PATHS.coding;
+      else if (e.key === ",") target = PATHS.settings;
+      if (!target) return;
+      e.preventDefault();
+      if (modeRef.current === "menu") navigate(target);
+      else window.dispatchEvent(new CustomEvent("superleo:window", { detail: target }));
+    };
     // Esc closes the window, unless someone is typing in it.
     const esc = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !(e.target as HTMLElement)?.closest?.("input,textarea,[contenteditable=true]")) setMode((m) => (m === "window" ? "world" : m));
@@ -143,21 +156,26 @@ export default function DeskShell({ view, badges, children, overlay, onOpenConve
       retry = window.setTimeout(again, 0);
     };
     window.addEventListener("superleo:world-focus", focus);
+    window.addEventListener("keydown", deskShortcut);
     window.addEventListener("keydown", esc);
     window.addEventListener("superleo:window", open);
     window.addEventListener("superleo:theme", theme);
-    return () => { window.clearTimeout(retry); window.removeEventListener("superleo:world-focus", focus); window.removeEventListener("keydown", esc); window.removeEventListener("superleo:window", open); window.removeEventListener("superleo:theme", theme); };
-  }, [navigate]);
+    return () => { window.clearTimeout(retry); window.removeEventListener("superleo:world-focus", focus); window.removeEventListener("keydown", deskShortcut); window.removeEventListener("keydown", esc); window.removeEventListener("superleo:window", open); window.removeEventListener("superleo:theme", theme); };
+  }, [navigate, features?.coding]);
   const world = mode !== "menu";
   // The App decides which toasts to draw by this, and must not draw them twice.
   useEffect(() => { setDeskWorld(world); return () => setDeskWorld(false); }, [world]);
-  // The mode changes how the page in front of you is framed, never which page
-  // it is: a page switched to 3D stays open, as a window over its part of the
-  // world; the home becomes the world itself.
+  // Switching modes closes any open overlay windows/panels so the target mode
+  // opens cleanly without leftover sheets covering it.
   const toggleMode = () => {
-    if (world) { switchTo("menu"); return; }
+    setTheming(false);
+    closeBrowserPanel();
+    if (world) {
+      switchTo("menu");
+      if (mode === "window" && view === "settings") navigate(PATHS.hive);
+      return;
+    }
     switchTo("world");
-    if (view !== "home") setMode("window");
   };
   // The conversation with the queen: the home's middle column in Menu, a
   // window over the world in 3D, with the cursor in its box either way.

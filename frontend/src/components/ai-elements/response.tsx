@@ -37,6 +37,25 @@ type ResponseProps = ComponentProps<"div"> & {
  * browser; a path (what an agent writes for a file it made, e.g.
  * "outputs/report.pptx") opens that file from the workspace with its own app.
  */
+/**
+ * AIRenderer sanitizes `file://` URLs as untrusted protocols, which leaves
+ * raw `[label](file:///...)` text (with ugly percent-encoding) in agent
+ * replies. Rewriting them to a same-origin `/__file__/` marker outside fenced
+ * code blocks lets AIRenderer render clean clickable labels while onLinkClick
+ * still opens the underlying local path via OpenWorkspaceFileExternal.
+ */
+function rewriteFileLinks(src: string): string {
+  if (!src.includes("file://")) return src;
+  return src
+    .split(/(```[\s\S]*?```)/g)
+    .map((part, idx) =>
+      idx % 2 === 1
+        ? part
+        : part.replace(/\[([^\]]+)\]\(file:\/\/(\/[^)\s]+)\)/g, "[$1](/__file__$2)"),
+    )
+    .join("");
+}
+
 function onLinkClick(e: MouseEvent<HTMLDivElement>) {
   const a = (e.target as HTMLElement).closest("a");
   if (!a) return;
@@ -47,7 +66,7 @@ function onLinkClick(e: MouseEvent<HTMLDivElement>) {
     openExternal(href);
     return;
   }
-  let path = href.replace(/^file:\/\//, "").replace(/^\.\//, "");
+  let path = href.replace(/^\/__file__/, "").replace(/^file:\/\//, "").replace(/^\.\//, "");
   try {
     path = decodeURIComponent(path);
   } catch {}
@@ -73,7 +92,7 @@ export const Response = memo(
       >
         <AIRenderer
           className="md"
-          text={normalizeOneLineBlocks(children)}
+          text={rewriteFileLinks(normalizeOneLineBlocks(children))}
           registry={registry}
           plugins={plugins}
           nodeRenderers={nodeRenderers}

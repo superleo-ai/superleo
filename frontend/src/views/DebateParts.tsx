@@ -104,7 +104,11 @@ const secs = (a?: string, b?: string, now = Date.now()) => {
 const dur = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${s.toFixed(s < 10 ? 1 : 0)}s`);
 const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n));
 const base = (p: string) => p.split("/").filter(Boolean).slice(-1)[0] ?? p;
-const other = (a: string) => (a === "codex" ? "claude" : "codex");
+const other = (a: string, choices: string[] = []) => {
+  const local = choices.filter((x) => !x.includes(".") && x !== a);
+  if (local.length > 0) return local[0];
+  return a === "codex" ? "agy" : "codex";
+};
 
 function Figures({ state, started, ended, tin, tout }: { state: string; started: string; ended?: string; tin: number; tout: number }) {
   const now = useNow(state === "running");
@@ -248,7 +252,7 @@ function Conclusion({ d, choices, onReview }: { d: DebateRec; choices: string[];
     setBusy(true);
     try {
       const prompt = `Implement the following conclusion in this project. Make the changes it calls for and nothing else.\n\nQuestion: ${d.topic}\n\n${c.raw}`;
-      onReview((await StartImplementReview({ cwd: d.cwd, prompt, implementer: impl, reviewer: other(impl), cycles, debate: d.id, fromRun: "" } as any)) as unknown as ReviewRec);
+      onReview((await StartImplementReview({ cwd: d.cwd, prompt, implementer: impl, reviewer: other(impl, choices), cycles, debate: d.id, fromRun: "" } as any)) as unknown as ReviewRec);
     } catch (e) {
       toast.error(String(e));
     } finally {

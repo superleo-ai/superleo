@@ -135,8 +135,8 @@ export class WorldEngine<D> {
     // Left drag turns the world, right drag slides it, the wheel or a pinch
     // comes closer; the camera may look straight down or skim the ground.
     this.controls.minPolarAngle = 0.08;
-    this.controls.maxPolarAngle = 1.6;
-    this.controls.minDistance = 3;
+    this.controls.maxPolarAngle = 1.62;
+    this.controls.minDistance = 0.8;
     this.controls.maxDistance = 150;
     this.controls.rotateSpeed = 0.6;
     // A trackpad's two-finger scroll arrives as a stream of wheel events:
@@ -147,7 +147,7 @@ export class WorldEngine<D> {
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
     this.controls.touches = { ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN };
     // A hand on the world takes over from any flight under way.
-    this.controls.addEventListener("start", () => { this.flight = null; this.glide = null; this.turn = null; });
+    this.controls.addEventListener("start", () => { this.flight = null; this.glide = null; this.turn = null; if (this.focusedScreen) this.exitScreenFocus(false); });
     // A hand on the world, or the camera still settling: full rate.
     const touch = () => { this.touched = performance.now(); };
     this.controls.addEventListener("change", touch);
@@ -428,6 +428,7 @@ export class WorldEngine<D> {
   private lens: { x: number; z: number; zoom: number } | null = null;
   /** Flies to a point and zoom (a lens on a one-scene world). */
   look(x: number, z: number, zoom: number, focus: string, instant = false) {
+    this.exitScreenFocus(false);
     this.focus = focus;
     this.lens = { x, z, zoom };
     this.applyFocus();
@@ -510,16 +511,270 @@ export class WorldEngine<D> {
     c.line.style.display = "";
   }
 
-  private glide: { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; t: number } | null = null;
-  /** Brings the camera square in front of a screen, close enough to read. */
+  private glide: { p0: THREE.Vector3; p1: THREE.Vector3; t0: THREE.Vector3; t1: THREE.Vector3; t: number; dur?: number } | null = null;
+  private focusedScreen: THREE.Object3D | null = null;
+  private blurScreen: THREE.Object3D | null = null;
+  private blurAmt = 0;
+  private blurTarget = 0;
+  private dof: {
+    rtA: THREE.WebGLRenderTarget;
+    rtB: THREE.WebGLRenderTarget;
+    scene: THREE.Scene;
+    cam: THREE.OrthographicCamera;
+    quad: THREE.Mesh;
+    passMat: THREE.ShaderMaterial;
+    finalMat: THREE.ShaderMaterial;
+  } | null = null;
+  private beforeScreen: { pos: THREE.Vector3; target: THREE.Vector3 } | null = null;
+  private screenHidden: THREE.Object3D[] = [];
+  private onScreenFocus: (on: boolean) => void = () => {};
+
+  screenFocusHandler(fn: (on: boolean) => void) { this.onScreenFocus = fn; }
+
+  private ensureDof() {
+    if (this.dof) return this.dof;
+    const w = Math.max(64, Math.round(this.size.w * 0.35));
+    const h = Math.max(64, Math.round(this.size.h * 0.35));
+    const opts: THREE.RenderTargetOptions = {
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      type: THREE.HalfFloatType,
+      depthBuffer: true,
+    };
+    const rtA = new THREE.WebGLRenderTarget(w, h, opts);
+    const rtB = new THREE.WebGLRenderTarget(w, h, { ...opts, depthBuffer: false });
+    const vert = `
+      varying vec2 vUv;
+      void main() { vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }
+    `;
+    const sample9 = `
+      uniform sampler2D uTex;
+      uniform vec2 uDir;
+      varying vec2 vUv;
+      vec4 blur9() {
+        vec4 s = texture2D(uTex, vUv) * 0.2270270270;
+        s += texture2D(uTex, vUv + uDir * 1.3846153846) * 0.3162162162;
+        s += texture2D(uTex, vUv - uDir * 1.3846153846) * 0.3162162162;
+        s += texture2D(uTex, vUv + uDir * 3.2307692308) * 0.0702702703;
+        s += texture2D(uTex, vUv - uDir * 3.2307692308) * 0.0702702703;
+        return s;
+      }
+    `;
+    const passMat = new THREE.ShaderMaterial({
+      uniforms: { uTex: { value: null }, uDir: { value: new THREE.Vector2() } },
+      vertexShader: vert,
+      fragmentShader: `${sample9}\nvoid main() { gl_FragColor = blur9(); }`,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: false,
+    });
+    const finalMat = new THREE.ShaderMaterial({
+      uniforms: {
+        uTex: { value: null },
+        uDir: { value: new THREE.Vector2() },
+        uVeil: { value: new THREE.Color(0xedf2fb) },
+        uVeilAlpha: { value: 0 },
+      },
+      vertexShader: vert,
+      fragmentShader: `
+        ${sample9}
+        uniform vec3 uVeil;
+        uniform float uVeilAlpha;
+        void main() {
+          vec4 c = blur9();
+          c.rgb = mix(c.rgb, uVeil, uVeilAlpha);
+          gl_FragColor = vec4(c.rgb, 1.0);
+          #include <tonemapping_fragment>
+          #include <colorspace_fragment>
+        }
+      `,
+      depthTest: false,
+      depthWrite: false,
+      toneMapped: true,
+    });
+    const scene = new THREE.Scene();
+    const cam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), passMat);
+    scene.add(quad);
+    this.dof = { rtA, rtB, scene, cam, quad, passMat, finalMat };
+    return this.dof;
+  }
+
+  private renderWithScreenFocus(screen: THREE.Object3D, k: number) {
+    const dof = this.ensureDof();
+    const prevVis = screen.visible;
+    // Pass 1: render the 3D background without the focused screen into rtA.
+    screen.visible = false;
+    this.renderer.setRenderTarget(dof.rtA);
+    this.renderer.render(this.scene, this.camera);
+    screen.visible = prevVis;
+
+    // Pass 2: smooth 2-round separable Gaussian blur for silky depth-of-field bokeh.
+    const rx = (1.65 * k) / dof.rtA.width;
+    const ry = (1.65 * k) / dof.rtA.height;
+    dof.quad.material = dof.passMat;
+    // Round 1: rtA -> rtB (H), rtB -> rtA (V)
+    dof.passMat.uniforms.uTex.value = dof.rtA.texture;
+    dof.passMat.uniforms.uDir.value.set(rx, 0);
+    this.renderer.setRenderTarget(dof.rtB);
+    this.renderer.render(dof.scene, dof.cam);
+
+    dof.passMat.uniforms.uTex.value = dof.rtB.texture;
+    dof.passMat.uniforms.uDir.value.set(0, ry);
+    this.renderer.setRenderTarget(dof.rtA);
+    this.renderer.render(dof.scene, dof.cam);
+
+    // Round 2: rtA -> rtB (wider H), then rtB -> screen (wider V + subtle readability veil)
+    dof.passMat.uniforms.uTex.value = dof.rtA.texture;
+    dof.passMat.uniforms.uDir.value.set(rx * 1.6, 0);
+    this.renderer.setRenderTarget(dof.rtB);
+    this.renderer.render(dof.scene, dof.cam);
+
+    dof.quad.material = dof.finalMat;
+    dof.finalMat.uniforms.uTex.value = dof.rtB.texture;
+    dof.finalMat.uniforms.uDir.value.set(0, ry * 1.6);
+    const night = this.look_.night;
+    dof.finalMat.uniforms.uVeil.value.setHex(night ? 0x0b1220 : 0xf1f5fc);
+    dof.finalMat.uniforms.uVeilAlpha.value = (night ? 0.5 : 0.44) * k;
+    this.renderer.setRenderTarget(null);
+    this.renderer.render(dof.scene, dof.cam);
+
+    // Pass 3: render ONLY the focused 3D screen (+ cursor) razor-sharp on top.
+    const prevAutoClear = this.renderer.autoClear;
+    const prevBg = this.scene.background;
+    const prevFog = this.scene.fog;
+    screen.layers.set(2);
+    screen.children.forEach((c) => c.layers.set(2));
+    this.camera.layers.set(2);
+    this.scene.background = null;
+    this.scene.fog = null;
+    this.renderer.autoClear = false;
+    this.renderer.clearDepth();
+    this.renderer.render(this.scene, this.camera);
+    this.renderer.autoClear = prevAutoClear;
+    this.scene.background = prevBg;
+    this.scene.fog = prevFog;
+    this.camera.layers.set(0);
+    screen.layers.set(0);
+    screen.children.forEach((c) => c.layers.set(0));
+  }
+
+  private screenFrozenRobot: THREE.Object3D | null = null;
+  private restoreScreenHidden() {
+    for (const o of this.screenHidden) o.visible = true;
+    this.screenHidden = [];
+    if (this.screenFrozenRobot) {
+      this.screenFrozenRobot.userData.screenFrozen = false;
+      this.screenFrozenRobot = null;
+    }
+  }
+
+  /** Leaves perpendicular screen-focus mode, restoring hidden robots, labels,
+   *  and optionally gliding back to the previous camera angle. */
+  exitScreenFocus(restoreCamera = true): boolean {
+    if (!this.focusedScreen) return false;
+    this.restoreScreenHidden();
+    this.focusedScreen = null;
+    this.blurTarget = 0;
+    this.labels.domElement.classList.remove("screen-focus");
+    this.onScreenFocus(false);
+    const prev = this.beforeScreen;
+    this.beforeScreen = null;
+    if (restoreCamera && prev) {
+      this.flight = null;
+      this.turn = null;
+      this.glide = {
+        p0: this.camera.position.clone(),
+        p1: prev.pos,
+        t0: this.controls.target.clone(),
+        t1: prev.target,
+        t: 0,
+        dur: 0.55,
+      };
+    }
+    this.touched = performance.now();
+    return true;
+  }
+
+  /** Brings the camera squarely perpendicular in front of any 3D screen,
+   *  filling the viewport cleanly and temporarily hiding any obstructing
+   *  robots or labels so only the perpendicular screen view is shown. */
   faceScreen(mesh: THREE.Object3D) {
+    if (!this.focusedScreen) {
+      this.beforeScreen = { pos: this.camera.position.clone(), target: this.controls.target.clone() };
+    }
+    this.restoreScreenHidden();
+    this.select(null);
+    this.onPick(null);
+
+    // Freeze any owning robot's idle/typing bob & sway BEFORE measuring the
+    // screen so the perpendicular focus view is 100% rock-steady.
+    for (let p: THREE.Object3D | null = mesh.parent; p; p = p.parent) {
+      if (p.userData.isRobot) {
+        p.userData.screenFrozen = true;
+        this.screenFrozenRobot = p;
+        if (typeof p.userData.base === "number") p.position.y = p.userData.base;
+        if (!p.userData.desk) p.rotation.z = 0;
+        p.updateMatrixWorld(true);
+        break;
+      }
+    }
+
     const center = mesh.getWorldPosition(new THREE.Vector3());
     const normal = new THREE.Vector3(0, 0, 1).applyQuaternion(mesh.getWorldQuaternion(new THREE.Quaternion())).normalize();
-    const w = (mesh.userData.w as number) || 3;
-    const dist = (w * 0.5) / Math.tan(THREE.MathUtils.degToRad(FOV / 2)) / Math.min(1.6, this.camera.aspect) * 1.35;
-    const to = center.clone().add(normal.multiplyScalar(dist));
+    const scale = mesh.getWorldScale(new THREE.Vector3());
+    const w = ((mesh.userData.w as number) || 3) * scale.x;
+    const h = ((mesh.userData.h as number) || w * 0.6) * scale.y;
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(FOV / 2));
+    const distH = (h * 0.5) / tanHalf;
+    const distW = (w * 0.5) / (tanHalf * Math.max(0.5, this.camera.aspect));
+    const dist = Math.max(distH, distW) * 1.24;
+    const to = center.clone().addScaledVector(normal, dist);
+
+    // Hide any robot standing between the perpendicular camera and the screen
+    // (for a robot's own desk hologram, keep its desk + screen visible).
+    const isAncestor = (anc: THREE.Object3D, child: THREE.Object3D) => {
+      for (let p: THREE.Object3D | null = child; p; p = p.parent) if (p === anc) return true;
+      return false;
+    };
+    const cylR = Math.max(w, h) * 0.72 + 0.75;
+    const tmpBox = new THREE.Box3();
+    const tmpCenter = new THREE.Vector3();
+    const tmpRel = new THREE.Vector3();
+    this.scene.traverse((obj) => {
+      if (!obj.userData.isRobot || !obj.visible) return;
+      if (isAncestor(obj, mesh)) {
+        for (const ch of obj.children) {
+          if (!ch.userData.isDesk && ch.visible) {
+            ch.visible = false;
+            this.screenHidden.push(ch);
+          }
+        }
+        return;
+      }
+      tmpBox.setFromObject(obj);
+      if (tmpBox.isEmpty()) return;
+      tmpBox.getCenter(tmpCenter);
+      tmpRel.subVectors(tmpCenter, center);
+      const along = tmpRel.dot(normal);
+      if (along > -0.25 && along < dist + 0.6) {
+        const perp = tmpRel.addScaledVector(normal, -along).length();
+        if (perp < cylR) {
+          obj.visible = false;
+          this.screenHidden.push(obj);
+        }
+      }
+    });
+
+    this.focusedScreen = mesh;
+    this.blurScreen = mesh;
+    this.blurTarget = 1;
+    this.labels.domElement.classList.add("screen-focus");
+    this.onScreenFocus(true);
     this.flight = null;
-    this.glide = { p0: this.camera.position.clone(), p1: to, t0: this.controls.target.clone(), t1: center, t: 0 };
+    this.turn = null;
+    this.glide = { p0: this.camera.position.clone(), p1: to, t0: this.controls.target.clone(), t1: center, t: 0, dur: 0.55 };
+    this.touched = performance.now();
   }
 
   /** Lights a thing without selecting it, as typing its name does. */
@@ -557,6 +812,7 @@ export class WorldEngine<D> {
 
   /** Selects the thing a page pointed at and brings the camera over it. */
   focusOn(kind: string, id: string): boolean {
+    this.exitScreenFocus(false);
     this.prune();
     const obj = this.pickables.find((o) => o.userData.pick?.kind === kind && o.userData.pick?.id === id);
     if (!obj) return false;
@@ -626,25 +882,29 @@ export class WorldEngine<D> {
       v.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(v, this.camera);
       this.prune();
-      const hit = ray.intersectObjects(this.pickables, true).find((h) => h.object.userData.pick && shown(h.object));
+      // Any visible 3D screen clicked directly zooms straight-on perpendicular.
+      const hits = ray.intersectObjects(this.scene.children, true);
+      const first = hits.find((h) => shown(h.object) && (h.object.userData.isScreen || h.object.userData.pick));
+      if (first?.object.userData.isScreen) {
+        if (first.object !== this.focusedScreen) this.faceScreen(first.object);
+        return;
+      }
+      if (this.focusedScreen) {
+        if (!first) { this.exitScreenFocus(true); return; }
+        this.exitScreenFocus(false);
+      }
+      const hit = first && first.object.userData.pick ? first : ray.intersectObjects(this.pickables, true).find((h) => h.object.userData.pick && shown(h.object));
       if (!hit) { this.select(null); this.onPick(null); return; }
       this.select(hit.object.userData.pickRoot ?? hit.object);
       this.onPick(hit.object.userData.pick as Picked);
-    });
-    // Double-click a screen: go and stand in front of it.
-    el.addEventListener("dblclick", (e) => {
-      const r = el.getBoundingClientRect();
-      v.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
-      ray.setFromCamera(v, this.camera);
-      const hit = ray.intersectObjects(this.scene.children, true).find((h) => h.object.userData.isScreen);
-      if (hit) this.faceScreen(hit.object);
     });
     el.addEventListener("pointermove", (e) => {
       const r = el.getBoundingClientRect();
       v.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
       ray.setFromCamera(v, this.camera);
       if (this.pickables.length > 200) this.prune();
-      el.style.cursor = ray.intersectObjects(this.pickables, true).some((h) => h.object.userData.pick && shown(h.object)) ? "pointer" : "";
+      const over = ray.intersectObjects(this.scene.children, true).some((h) => shown(h.object) && (h.object.userData.isScreen || h.object.userData.pick));
+      el.style.cursor = over ? "pointer" : "";
     });
   }
 
@@ -669,6 +929,12 @@ export class WorldEngine<D> {
     this.renderer.domElement.style.width = w + "px";
     this.renderer.domElement.style.height = h + "px";
     this.labels.setSize(w, h);
+    if (this.dof) {
+      const rw = Math.max(64, Math.round(w * 0.35));
+      const rh = Math.max(64, Math.round(h * 0.35));
+      this.dof.rtA.setSize(rw, rh);
+      this.dof.rtB.setSize(rw, rh);
+    }
     this.camera.aspect = w / h;
     // Centre what is looked at in the part of the window the card leaves.
     if (this.inset > 0 && this.inset < w) this.camera.setViewOffset(w, h, -this.inset / 2, 0, w, h);
@@ -698,7 +964,8 @@ export class WorldEngine<D> {
     // Idle, a lighter host draws fewer frames; the clock still runs, so
     // everything moves at the same speed, only less often.
     const idle = this.opts.idleFps ?? 0;
-    if (idle > 0 && !this.flight && !this.glide && !this.turn && !this.spin && now - this.touched > 1500
+    const blurring = Math.abs(this.blurAmt - this.blurTarget) > 0.002;
+    if (idle > 0 && !this.flight && !this.glide && !this.turn && !this.spin && !blurring && now - this.touched > 1500
       && now - this.drawn < 1000 / idle - 4) return;
     this.drawn = now;
     const dt = Math.min(1 / 20, Math.max(0, (now - this.last) / 1000));
@@ -716,7 +983,7 @@ export class WorldEngine<D> {
     }
     if (this.glide) {
       const g = this.glide;
-      g.t = Math.min(1, g.t + dt / 0.95);
+      g.t = Math.min(1, g.t + dt / (g.dur ?? 0.95));
       const k = glide(g.t);
       this.camera.position.lerpVectors(g.p0, g.p1, k);
       this.controls.target.lerpVectors(g.t0, g.t1, k);
@@ -758,14 +1025,28 @@ export class WorldEngine<D> {
     }
     this.controls.update();
     this.placeCallout();
-    this.renderer.render(this.scene, this.camera);
+    if (this.blurAmt !== this.blurTarget) {
+      const step = this.reduced ? 1 : dt / 0.35;
+      this.blurAmt = this.blurTarget > this.blurAmt
+        ? Math.min(1, this.blurAmt + step)
+        : Math.max(0, this.blurAmt - step);
+      if (this.blurAmt === 0 && !this.focusedScreen) this.blurScreen = null;
+    }
+    if (this.blurAmt > 0.005 && this.blurScreen && shown(this.blurScreen)) {
+      this.renderWithScreenFocus(this.blurScreen, glide(this.blurAmt));
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
     this.labels.render(this.scene, this.camera);
     if (this.frame === 1) bootDone();
     if (++this.frame % 6 === 0) this.declutter();
   }
 
   private onKey = (e: KeyboardEvent) => {
-    if (e.key === "Escape" && !(e.target as HTMLElement)?.closest?.("input,textarea")) this.home();
+    if (e.key === "Escape" && !(e.target as HTMLElement)?.closest?.("input,textarea")) {
+      if (this.exitScreenFocus(true)) return;
+      this.home();
+    }
   };
 
   dispose() {
@@ -773,6 +1054,14 @@ export class WorldEngine<D> {
     cancelAnimationFrame(this.raf);
     this.ro.disconnect();
     this.controls.dispose();
+    if (this.dof) {
+      this.dof.rtA.dispose();
+      this.dof.rtB.dispose();
+      this.dof.passMat.dispose();
+      this.dof.finalMat.dispose();
+      (this.dof.quad.geometry as THREE.BufferGeometry).dispose();
+      this.dof = null;
+    }
     this.renderer.dispose();
     this.renderer.domElement.remove();
     this.labels.domElement.remove();
