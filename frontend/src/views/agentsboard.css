@@ -19,7 +19,7 @@
   --ab-green-soft: color-mix(in srgb, var(--ab-green) 11%, transparent);
   --ab-amber-soft: color-mix(in srgb, var(--ab-amber) 12%, transparent);
   --ab-red-soft: color-mix(in srgb, var(--ab-red) 10%, transparent);
-  flex: 1; min-width: 0; min-height: 0; overflow: auto;
+  flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overflow-x: hidden;
   display: flex; flex-direction: column; gap: 18px;
   padding: 22px 26px 22px;
   container-type: inline-size;

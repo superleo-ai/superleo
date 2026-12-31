@@ -132,7 +132,35 @@ func (r *DoctorReport) recount() {
 // use, the key reported only as present or absent, and the counts redone.
 func applySettingsProvider(out *DoctorReport, home string) {
 	st, err := loadSettingsFrom(filepath.Join(home, "settings.json"))
-	if err != nil || st == nil || strings.TrimSpace(st.LLMBaseURL) == "" || strings.TrimSpace(st.LLMModel) == "" {
+	if err != nil || st == nil {
+		return
+	}
+	hasAPI := strings.TrimSpace(st.LLMBaseURL) != "" && strings.TrimSpace(st.LLMModel) != ""
+	if !hasAPI {
+		engine := strings.TrimSpace(st.Hive.QueenEngine)
+		if engine == "" {
+			for _, e := range st.Hive.QueenEngines {
+				if e.Enabled && strings.TrimSpace(e.Engine) != "" && e.Engine != QueenEngineSuperLeo {
+					engine = strings.TrimSpace(e.Engine)
+					break
+				}
+			}
+		}
+		if engine == "" || engine == QueenEngineSuperLeo {
+			return
+		}
+		detail := fmt.Sprintf("queen engine: %s (CLI engine mode)", engine)
+		replaced := false
+		for i := range out.Checks {
+			if out.Checks[i].Name == "llm.providers" {
+				out.Checks[i] = DoctorCheck{Name: "llm.providers", Status: "ok", Detail: detail}
+				replaced = true
+			}
+		}
+		if !replaced {
+			out.Checks = append(out.Checks, DoctorCheck{Name: "llm.providers", Status: "ok", Detail: detail})
+		}
+		out.recount()
 		return
 	}
 	key := "key present"

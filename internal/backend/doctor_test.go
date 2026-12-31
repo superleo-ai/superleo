@@ -32,6 +32,27 @@ func TestDoctorTrustsTheSettingsProvider(t *testing.T) {
 	}
 }
 
+func TestDoctorAcceptsQueenCLIEngineWithoutAPIModel(t *testing.T) {
+	home := t.TempDir()
+	if err := os.WriteFile(filepath.Join(home, "settings.json"),
+		[]byte(`{"hive":{"queen_engine":"grok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	report := doctorReportFor(context.Background(), home)
+	var got *DoctorCheck
+	for i := range report.Checks {
+		if report.Checks[i].Name == "llm.providers" {
+			got = &report.Checks[i]
+		}
+	}
+	if got == nil || got.Status != "ok" || !strings.Contains(got.Detail, "grok") {
+		t.Fatalf("llm.providers = %+v, want ok with grok queen engine", got)
+	}
+	if report.Fail != 0 || !report.Healthy {
+		t.Fatalf("a home with a CLI queen engine must be healthy: fail=%d healthy=%v", report.Fail, report.Healthy)
+	}
+}
+
 // The window is optional and set in settings.json, never a table of model
 // names. Unset it is the 1M default, and the doctor says that is what it
 // assumed, so a smaller model can be told otherwise.
