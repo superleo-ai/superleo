@@ -27,6 +27,22 @@ type (
 )
 
 func (a *App) reviewOtherAgent(implementer string) string {
+	// Prefer a different locally installed CLI rather than hardcoding claude/codex.
+	candidates := []string{"codex", "agy", "grok", "claude", "pi", "opencode", "gemini"}
+	for _, c := range candidates {
+		if c == implementer {
+			continue
+		}
+		if a.stepRun != nil {
+			if implementer == "codex" {
+				return "claude"
+			}
+			return "codex"
+		}
+		if _, err := a.validateLocalCLI(c); err == nil {
+			return c
+		}
+	}
 	if implementer == "codex" {
 		return "claude"
 	}
@@ -98,7 +114,7 @@ func (a *App) StartImplementReview(req ImplementReviewRequest) (ImplementReview,
 			return ImplementReview{}, fmt.Errorf("%s: a review runs on this machine's CLIs", ag)
 		}
 		if a.stepRun == nil {
-			if _, _, err := a.cliProvider(ag); err != nil {
+			if _, err := a.validateLocalCLI(ag); err != nil {
 				return ImplementReview{}, err
 			}
 		}
@@ -138,7 +154,7 @@ func (a *App) reviewCwd(cwd, agent string) (string, error) {
 	var ext backend.ExternalAgents
 	if a.stepRun == nil {
 		var err error
-		if _, ext, err = a.cliProvider(agent); err != nil {
+		if ext, err = a.validateLocalCLI(agent); err != nil {
 			return "", err
 		}
 	}

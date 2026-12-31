@@ -59,6 +59,10 @@ var agentCallable = map[string]bool{
 	// A coding agent conversation on this machine, read and answered from
 	// core's screens (agent_sessions.go).
 	"CodingSessionLog": true, "CodingSessionImage": true, "ReplyToCodingSession": true,
+	// Subscription tier & active rate-limit status for a coding CLI (engine_usage.go).
+	"CLIPlanStatus": true,
+	// Read-only git workspace snapshot for cross-machine session handoff (app_handoff.go).
+	"WorkspaceSnapshot": true,
 	// Core's word on a terminal permission prompt this machine is holding
 	// (cchook_perm.go): pass, asking, allow or deny.
 	"AnswerCCPermission": true,

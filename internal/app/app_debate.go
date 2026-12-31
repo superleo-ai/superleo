@@ -76,7 +76,7 @@ func (a *App) StartDebate(req DebateRequest) (Debate, error) {
 			return Debate{}, fmt.Errorf("%s: a debate runs on this machine's CLIs", ag)
 		}
 		if a.stepRun == nil {
-			if _, _, err := a.cliProvider(ag); err != nil {
+			if _, err := a.validateLocalCLI(ag); err != nil {
 				return Debate{}, err
 			}
 		}
@@ -122,7 +122,7 @@ func (a *App) judgeAgent(judge string, agents []string) string {
 		if a.stepRun != nil {
 			return e
 		}
-		if _, _, err := a.cliProvider(e); err == nil {
+		if _, err := a.validateLocalCLI(e); err == nil {
 			return e
 		}
 	}

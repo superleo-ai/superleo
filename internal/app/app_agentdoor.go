@@ -15,6 +15,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -22,6 +23,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/liliang-cn/superleo/internal/backend"
@@ -54,6 +56,50 @@ func (d *agentDoor) set(claim, link int, err error) {
 	}
 	if err != nil {
 		d.err = err.Error()
+	} else if d.claim > 0 && d.link > 0 {
+		d.err = ""
+	}
+}
+
+func isAddrInUse(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, syscall.EADDRINUSE) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "address already in use")
+}
+
+// listenRetry binds a TCP port, retrying while EADDRINUSE so a restarted
+// SuperLeo automatically claims :43782/:43781 as soon as the previous instance
+// finishes shutting down instead of abandoning remote agents permanently.
+func listenRetry(ctx context.Context, addr string, onBusy func(error)) (net.Listener, error) {
+	delay := 250 * time.Millisecond
+	reported := false
+	for {
+		lis, err := net.Listen("tcp", addr)
+		if err == nil {
+			return lis, nil
+		}
+		if !isAddrInUse(err) {
+			return nil, err
+		}
+		if !reported && onBusy != nil {
+			onBusy(err)
+			reported = true
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(delay):
+			if delay < 2*time.Second {
+				delay *= 2
+				if delay > 2*time.Second {
+					delay = 2 * time.Second
+				}
+			}
+		}
 	}
 }
 
@@ -82,10 +128,15 @@ func (a *App) openAgentDoor(ctx context.Context) {
 	}
 	claimPort, linkPort := doorPorts()
 	linkAddr := fmt.Sprintf("0.0.0.0:%d", linkPort)
-	lis, err := net.Listen("tcp", linkAddr)
-	if err != nil {
-		slog.WarnContext(ctx, "agent door", "error", err)
+	lis, err := listenRetry(ctx, linkAddr, func(err error) {
+		slog.WarnContext(ctx, "agent door: port busy, waiting to take over", "addr", linkAddr, "error", err)
 		a.agentDoor.set(0, 0, err)
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "agent door", "error", err)
+			a.agentDoor.set(0, 0, err)
+		}
 		return
 	}
 	s := newAgentLinkServer(a, credentialsCheck(creds))
@@ -109,10 +160,15 @@ func (a *App) openAgentDoor(ctx context.Context) {
 	// Who is queen now, for a queen back from away (app_lanhive.go).
 	mux.HandleFunc(hiveTermPath, a.handleHiveTerm)
 	srv := &http.Server{Addr: fmt.Sprintf("0.0.0.0:%d", claimPort), Handler: mux, ReadHeaderTimeout: 10 * time.Second}
-	claim, err := net.Listen("tcp", srv.Addr)
-	if err != nil {
-		slog.WarnContext(ctx, "agent door", "error", err)
+	claim, err := listenRetry(ctx, srv.Addr, func(err error) {
+		slog.WarnContext(ctx, "agent door: claim port busy, waiting to take over", "addr", srv.Addr, "error", err)
 		a.agentDoor.set(0, linkPort, err)
+	})
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.WarnContext(ctx, "agent door", "error", err)
+			a.agentDoor.set(0, linkPort, err)
+		}
 		return
 	}
 	go func() {

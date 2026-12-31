@@ -126,3 +126,66 @@ func TestClaudeTokensReadWholeLogThenOnlyNewLines(t *testing.T) {
 		t.Fatalf("once the line is done: %d, want 120", got)
 	}
 }
+
+func TestClaudeProPlanAndActiveFiveHourLimit(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	now := time.Unix(1_798_687_500, 0)
+	resetsAt := now.Add(90 * time.Minute).Unix()
+
+	cfg := `{
+		"oauthAccount": {"emailAddress": "ant@superleo.app", "organizationType": "claude_pro"},
+		"cachedUsageUtilization": {
+			"utilization": {
+				"five_hour": {"utilization": 0, "resets_at": null},
+				"seven_day": {"utilization": 17, "resets_at": "` + now.Add(4*time.Hour).UTC().Format(time.RFC3339) + `"}
+			}
+		}
+	}`
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	limitLine := `{"type":"assistant","timestamp":"` + now.Add(-10*time.Minute).UTC().Format(time.RFC3339) + `","error":"rate_limit","isApiErrorMessage":true,"apiError":"usage_limit_reached","apiErrorParams":{"plan_limit_line":"You've hit your 5-hour limit · resets 6:10am (Europe/Vienna)","rate_limit_info":{"status":"rejected","resetsAt":` + strconv.FormatInt(resetsAt, 10) + `,"rateLimitType":"five_hour"}},"quotaLimits":{"status":"rejected","resetsAt":` + strconv.FormatInt(resetsAt, 10) + `,"rateLimitType":"five_hour"},"message":{"model":"<synthetic>","content":[{"type":"text","text":"You've hit your 5-hour limit · resets 6:10am (Europe/Vienna)"}]}}`
+	writeLog(t, filepath.Join(home, ".claude", "projects", "-qi", "s1.jsonl"), limitLine)
+
+	st := localCLIPlanStatus("claude", now)
+	if st.Plan != "Pro" || st.Account != "ant@superleo.app" {
+		t.Fatalf("expected Pro plan, got %+v", st)
+	}
+	if !st.Limited || st.LimitKind != "5h" || st.ResetsAt != resetsAt {
+		t.Fatalf("expected active 5h rate limit, got %+v", st)
+	}
+	if len(st.Windows) < 2 || st.Windows[0].Label != "5h" || st.Windows[0].Percent != 100 {
+		t.Fatalf("expected 5h 100%% + week windows, got %+v", st.Windows)
+	}
+
+	// Once resetsAt has passed, the limit clears automatically.
+	after := localCLIPlanStatus("claude", time.Unix(resetsAt+10, 0))
+	if after.Limited {
+		t.Fatalf("expected limit cleared after resetsAt, got %+v", after)
+	}
+}
+
+func TestTailLinesFromEventsFormatsToolsTextAndErrors(t *testing.T) {
+	evs := []CLIRunEvent{
+		{Kind: "you", Text: "fix the hologram screen"},
+		{Kind: "tool", Tool: "mcp__cortexdb__memory_search", Detail: "hologram"},
+		{Kind: "tool", Tool: "run_command", Detail: "go test ./internal/app"},
+		{Kind: "text", Text: "### Summary\nLine one output\nLine two output"},
+		{Kind: "error", Text: "exit status 1"},
+	}
+	got := tailLinesFromEvents(evs, 5)
+	if len(got) != 5 {
+		t.Fatalf("want 5 tail lines, got %+v", got)
+	}
+	if !strings.HasPrefix(got[0], "▸ run_command") {
+		t.Fatalf("expected tool line first, got %q", got[0])
+	}
+	if got[1] != "Summary" || got[2] != "Line one output" || got[3] != "Line two output" {
+		t.Fatalf("unexpected text lines: %+v", got)
+	}
+	if got[4] != "✗ exit status 1" {
+		t.Fatalf("expected error line last, got %q", got[4])
+	}
+}

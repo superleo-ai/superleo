@@ -1,9 +1,13 @@
 package backend
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,6 +32,28 @@ import (
 
 // GraphProxyPrefix is where the view is mounted.
 const GraphProxyPrefix = "/graph"
+
+// cortexBaseTag matches CortexDB liveview's <base ... data-cortexdb-base> tag.
+// Liveview only rewrites it when mounted in-process via http.StripPrefix; over
+// an HTTP reverse proxy liveview sees "/" and emits <base href="/">, which
+// causes relative ./assets/* and api/* fetches to resolve against the app root
+// instead of /graph/.
+var cortexBaseTag = regexp.MustCompile(`<base\b[^>]*\bdata-cortexdb-base\b[^>]*>`)
+
+// CortexDB v2.190.1–v2.192.0 bundles 3d-force-graph@1.81.5 alongside an override
+// pinning three-forcegraph@1.41.14. 3d-force-graph enumerates newer properties
+// (linkDirectionalParticleOffset, optimizeNodeRendering, optimizeLinkRendering)
+// via kapsule-link's linkProp, which crashes at module init (`n[t] is not a
+// function`) and blanks the entire Knowledge graph. Guarding missing methods
+// restores the 3D scene without touching any props that exist.
+var (
+	brokenKapsuleLink = []byte(`linkProp:function(t){return{default:n[t](),onChange(n,r){r[e][t](n)},triggerUpdate:!1}}`)
+	fixedKapsuleLink  = []byte(`linkProp:function(t){return{default:typeof n[t]==="function"?n[t]():void 0,onChange(n,r){typeof r[e][t]==="function"&&r[e][t](n)},triggerUpdate:!1}}`)
+)
+
+func needsPlainBody(path string) bool {
+	return !strings.HasPrefix(path, "/assets/") || strings.HasPrefix(path, "/assets/GraphView-")
+}
 
 // NewGraphProxy returns a handler that forwards to whatever view is running.
 //
@@ -60,9 +86,41 @@ func NewGraphProxy(target func() string) http.Handler {
 			if r.Out.URL.Path == "" {
 				r.Out.URL.Path = "/"
 			}
+			// Request uncompressed HTML and the GraphView bundle so ModifyResponse
+			// can rebase <base> and guard kapsule-link without touching SSE streams.
+			if needsPlainBody(r.Out.URL.Path) {
+				r.Out.Header.Del("Accept-Encoding")
+			}
 			// The query goes through untouched: the view reads its own options
 			// from it (?panels=0 and friends), and the proxy has no opinion.
 			r.Out.URL.RawQuery = r.In.URL.RawQuery
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Encoding") != "" {
+				return nil
+			}
+			ct := strings.ToLower(resp.Header.Get("Content-Type"))
+			isHTML := strings.Contains(ct, "text/html")
+			isGraphJS := strings.Contains(ct, "javascript") && resp.Request != nil && strings.HasPrefix(resp.Request.URL.Path, "/assets/GraphView-")
+			if !isHTML && !isGraphJS {
+				return nil
+			}
+			body, err := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			if err != nil {
+				return err
+			}
+			if isHTML {
+				body = cortexBaseTag.ReplaceAll(body, []byte(`<base href="`+GraphProxyPrefix+`/" data-cortexdb-base>`))
+			} else if bytes.Contains(body, brokenKapsuleLink) {
+				body = bytes.ReplaceAll(body, brokenKapsuleLink, fixedKapsuleLink)
+				resp.Header.Set("Cache-Control", "no-cache")
+			}
+			resp.Body = io.NopCloser(bytes.NewReader(body))
+			resp.ContentLength = int64(len(body))
+			resp.Header.Set("Content-Length", strconv.Itoa(len(body)))
+			resp.Header.Del("Transfer-Encoding")
+			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
 			// The view is loopback on this host, so a failure here is it being

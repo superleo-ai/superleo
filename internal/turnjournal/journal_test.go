@@ -60,3 +60,22 @@ func TestAModelCallsWireIsInTheTimelineAndItsTroubleInTheLog(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestRunningTurnKeepsPartialAndClearsOnDone(t *testing.T) {
+	j := &Journal{turns: map[string]*TurnTrace{}}
+	id := "req-partial-1"
+	j.record("chat:turn", map[string]any{"requestId": id, "sessionId": "hive-console", "message": "hello world"})
+	j.record("chat:event", map[string]any{"requestId": id, "type": "partial", "content": "draft "})
+	j.record("chat:event", map[string]any{"requestId": id, "type": "tombstone", "debugType": "retry"})
+	j.record("chat:event", map[string]any{"requestId": id, "type": "partial", "content": "real "})
+	j.record("chat:event", map[string]any{"requestId": id, "type": "partial", "content": "answer"})
+	traces := j.Traces(5)
+	if len(traces) != 1 || traces[0].Partial != "real answer" {
+		t.Fatalf("running partial = %+v", traces)
+	}
+	j.record("chat:done", map[string]any{"requestId": id, "final": "real answer"})
+	traces = j.Traces(5)
+	if traces[0].Partial != "" {
+		t.Fatalf("partial not cleared on done: %q", traces[0].Partial)
+	}
+}

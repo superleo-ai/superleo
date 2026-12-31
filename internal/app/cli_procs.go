@@ -15,6 +15,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
@@ -437,6 +438,7 @@ func (a *App) pollCLIProcs(ctx context.Context, t *cliTracker) {
 		return
 	}
 	p := newProcPoller(os.Getpid())
+	ttyCache := map[int]string{}
 	tick := time.NewTicker(every)
 	defer tick.Stop()
 	for {
@@ -459,9 +461,104 @@ func (a *App) pollCLIProcs(ctx context.Context, t *cliTracker) {
 		for _, r := range rows {
 			alive[r.PID] = true
 		}
-		t.setProcsAlive(p.look(rows, time.Now()), alive)
+		now := time.Now()
+		procs := p.look(rows, now)
+		if a.cliPoll == nil {
+			syncClaudeSessionFiles(p, alive, ttyCache, now)
+		}
+		t.setProcsAlive(procs, alive)
 		for _, c := range t.clis() {
 			t.kick(c) // a snapshot that says nothing new is not sent
 		}
+	}
+}
+
+type claudeProcMeta struct {
+	PID       int    `json:"pid"`
+	SessionID string `json:"sessionId"`
+	Cwd       string `json:"cwd"`
+	StartedAt int64  `json:"startedAt"`
+	Status    string `json:"status"`
+}
+
+func claudeSessionsDir() string {
+	if d := strings.TrimSpace(os.Getenv("CLAUDE_CONFIG_DIR")); d != "" {
+		return filepath.Join(expandTilde(d), "sessions")
+	}
+	h, err := os.UserHomeDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(h, ".claude", "sessions")
+}
+
+func readClaudeSessionFile(pid int) (claudeProcMeta, bool) {
+	dir := claudeSessionsDir()
+	if dir == "" || pid <= 0 {
+		return claudeProcMeta{}, false
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, strconv.Itoa(pid)+".json"))
+	if err != nil {
+		return claudeProcMeta{}, false
+	}
+	var m claudeProcMeta
+	if json.Unmarshal(raw, &m) != nil || strings.TrimSpace(m.SessionID) == "" {
+		return claudeProcMeta{}, false
+	}
+	return m, true
+}
+
+// syncClaudeSessionFiles bridges already-running interactive Claude Code
+// processes via ~/.claude/sessions/<pid>.json into ccActivityState and
+// ccLocalState so their live transcript can be read and their iTerm2/tmux
+// terminal can receive replies immediately, even for sessions started before
+// `superleo hook install`.
+func syncClaudeSessionFiles(p *procPoller, alive map[int]bool, ttyCache map[int]string, now time.Time) {
+	for pid := range ttyCache {
+		if !alive[pid] {
+			delete(ttyCache, pid)
+		}
+	}
+	changed := false
+	act := ccActivityState()
+	local := ccLocalState()
+	for pid, seen := range p.seen {
+		if seen.cli != "claude" {
+			continue
+		}
+		meta, ok := readClaudeSessionFile(pid)
+		if !ok {
+			continue
+		}
+		tty, cached := ttyCache[pid]
+		if !cached {
+			tty = ttyOfPID(pid)
+			ttyCache[pid] = tty
+		}
+		cwd := firstNonEmpty(meta.Cwd, seen.cwd)
+		state := seen.state
+		if strings.EqualFold(meta.Status, "busy") {
+			state = actWorking
+		} else if strings.EqualFold(meta.Status, "idle") && state != actWorking {
+			state = actIdle
+		}
+		localState := ccFinished
+		if state == actWorking {
+			localState = ccWorking
+		}
+		started := seen.started
+		if meta.StartedAt > 0 {
+			started = time.UnixMilli(meta.StartedAt)
+		}
+		local.observeDiscovered(meta.SessionID, cwd, tty, localState, now)
+		if act.observeDiscovered(meta.SessionID, cwd, tty, state, started, now, pid) {
+			changed = true
+		}
+	}
+	if act.pruneDeadDiscovered(alive) {
+		changed = true
+	}
+	if changed {
+		act.kick()
 	}
 }

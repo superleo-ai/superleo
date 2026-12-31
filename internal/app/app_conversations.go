@@ -438,11 +438,15 @@ func codingFromThread(thread string, rs []CLIRun) Conversation {
 	if lastSaid == "" {
 		lastSaid = last.Prompt
 	}
+	cli := first.Agent
+	if first.Remote != "" {
+		cli = strings.TrimSuffix(cli, "."+first.Remote)
+	}
 	c := Conversation{
-		ID: "cli:" + thread, Kind: ConvCoding, With: "coding:" + first.Agent, Name: first.Agent, Machine: first.Remote,
+		ID: "cli:" + thread, Kind: ConvCoding, With: "coding:" + cli, Name: cli, Machine: first.Remote,
 		Title: cliClip(strings.Join(strings.Fields(first.Prompt), " "), 80), Last: cliClip(strings.Join(strings.Fields(lastSaid), " "), 160),
 		Turns: said, At: at.Format(time.RFC3339), Source: "superleo", Session: thread,
-		Run: last.ID, Agent: first.Agent, Cwd: first.Cwd, text: strings.ToLower(text.String()),
+		Run: last.ID, Agent: cli, Cwd: first.Cwd, text: strings.ToLower(text.String()),
 	}
 	switch {
 	case last.State == "running":
@@ -471,9 +475,9 @@ func (a *App) codingConversations() []Conversation {
 		}
 		c := Conversation{
 			ID: termID(s.Machine, s.CLI, s.Session), Kind: ConvCoding, With: "coding:" + s.CLI, Name: s.CLI, Machine: s.Machine,
-			Title: firstNonEmpty(s.Project, s.CLI+" session"), At: s.At.Format(time.RFC3339), State: "", Source: "terminal",
+			Title: firstNonEmpty(s.Project, s.CLI+" session"), Last: s.Tool, At: s.At.Format(time.RFC3339), State: "", Source: "terminal",
 			Session: s.Session, Agent: s.CLI, Replyable: s.Replyable,
-			text: lowerAll(s.Project, s.Title),
+			text: lowerAll(s.Project, s.Title, s.Tool),
 		}
 		if s.State == "running" || s.State == "working" {
 			c.State = "running"
@@ -612,6 +616,7 @@ func cliSteps(events []CLIRunEvent) []string {
 func logTurns(events []CLIRunEvent) []backend.ChatTurn {
 	var turns []backend.ChatTurn
 	var steps []string
+	var lastStepAt time.Time
 	at := func(t time.Time) string {
 		if t.IsZero() {
 			return ""
@@ -621,14 +626,21 @@ func logTurns(events []CLIRunEvent) []backend.ChatTurn {
 	for _, e := range events {
 		switch e.Kind {
 		case "you":
+			if len(steps) > 0 {
+				turns = append(turns, backend.ChatTurn{Role: "assistant", Content: "", At: at(lastStepAt), Steps: steps})
+				steps = nil
+			}
 			turns = append(turns, backend.ChatTurn{Role: "user", Content: e.Text, At: at(e.At)})
-			steps = nil
 		case "tool":
 			steps = append(steps, cliSteps([]CLIRunEvent{e})...)
+			lastStepAt = e.At
 		case "text":
 			turns = append(turns, backend.ChatTurn{Role: "assistant", Content: e.Text, At: at(e.At), Steps: steps})
 			steps = nil
 		}
+	}
+	if len(steps) > 0 {
+		turns = append(turns, backend.ChatTurn{Role: "assistant", Content: "", At: at(lastStepAt), Steps: steps})
 	}
 	return turns
 }

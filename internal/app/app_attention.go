@@ -16,7 +16,7 @@ import (
 type AttentionItem struct {
 	// Level is "needs" (act on it) or "soon" (know about it).
 	Level string `json:"level"`
-	// Kind: approval, bee (waiting on a reply), report (a bee told you something), failed, lost, run, event, reminder.
+	// Kind: approval, terminal, limit, bee (waiting on a reply), report (a bee told you something), failed, lost, run, event, reminder.
 	Kind   string     `json:"kind"`
 	Title  string     `json:"title"`
 	Detail string     `json:"detail,omitempty"`
@@ -123,6 +123,10 @@ func (a *App) Attention() []AttentionItem {
 				Detail: firstLineOf(firstNonEmpty(r.Error, r.Prompt), 140), At: &at, Ref: r.ID, Open: "coding"})
 		}
 	}
+
+	// Terminal coding sessions waiting for permission or user input, plus
+	// active coding agents blocked by a subscription rate limit (e.g. 5h Pro).
+	needs = append(needs, fleetAttentionItems(a.FleetOverview(), now)...)
 
 	life := a.Life()
 	week := now.Add(7 * 24 * time.Hour)
@@ -273,4 +277,92 @@ func earlier(a, b *time.Time) bool {
 		return true
 	}
 	return a.Before(*b)
+}
+
+// fleetAttentionItems turns blocked terminal sessions (permission/input wait)
+// and active subscription rate-limit blocks (e.g. Claude Pro 5h limit) into
+// first-class decision items in Attention().
+func fleetAttentionItems(ov FleetOverviewData, now time.Time) []AttentionItem {
+	var out []AttentionItem
+	seenLimit := map[string]bool{}
+	agentProject := map[string]string{}
+
+	for _, s := range ov.Sessions {
+		if s.Project != "" && agentProject[s.AgentID] == "" {
+			agentProject[s.AgentID] = s.Project
+		}
+		if s.State != actWaiting || s.Source == "process" {
+			continue
+		}
+		label := s.CLI
+		if s.Machine != "" {
+			label += "@" + s.Machine
+		}
+		proj := firstNonEmpty(s.Project, s.CLI)
+		var detail string
+		if s.Wait == "permission" {
+			if s.Tool != "" {
+				detail = fmt.Sprintf("Permission required · %s (%s)", s.Tool, proj)
+			} else {
+				detail = fmt.Sprintf("Permission required (%s)", proj)
+			}
+		} else if s.Title != "" {
+			detail = fmt.Sprintf("%s · %s", proj, firstLineOf(s.Title, 90))
+		} else {
+			detail = fmt.Sprintf("Waiting for reply (%s)", proj)
+		}
+		var at *time.Time
+		if t, err := time.Parse(time.RFC3339, s.Since); err == nil {
+			at = &t
+		}
+		out = append(out, AttentionItem{
+			Level:  "needs",
+			Kind:   "terminal",
+			Title:  label + " is waiting in terminal",
+			Detail: detail,
+			At:     at,
+			Ref:    firstNonEmpty(s.ConvID, s.AgentID),
+			Open:   "coding",
+		})
+	}
+
+	for _, m := range ov.Agents {
+		if !m.Limited || seenLimit[m.ID] {
+			continue
+		}
+		if m.ResetsAt > 0 && m.ResetsAt <= now.Unix() {
+			continue
+		}
+		// Only alert when a concrete future reset time is known OR the agent has live/recent activity.
+		if m.ResetsAt == 0 && m.ActiveRuns+m.TermWorking+m.TermWaiting+m.TermIdle+m.RunsToday == 0 {
+			continue
+		}
+		seenLimit[m.ID] = true
+		label := m.CLI
+		if m.Machine != "" {
+			label += "@" + m.Machine
+		}
+		kind := firstNonEmpty(m.LimitKind, "5h")
+		var parts []string
+		if proj := agentProject[m.ID]; proj != "" {
+			parts = append(parts, proj)
+		}
+		if m.ResetsAt > 0 {
+			parts = append(parts, "resets "+time.Unix(m.ResetsAt, 0).In(now.Location()).Format("15:04"))
+		}
+		if m.Plan != "" {
+			parts = append(parts, m.Plan)
+		}
+		at := now
+		out = append(out, AttentionItem{
+			Level:  "needs",
+			Kind:   "limit",
+			Title:  label + " hit " + kind + " limit",
+			Detail: strings.Join(parts, " · "),
+			At:     &at,
+			Ref:    m.ID,
+			Open:   "coding",
+		})
+	}
+	return out
 }

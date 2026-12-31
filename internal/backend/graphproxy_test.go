@@ -131,3 +131,63 @@ func TestProxyWithNoViewSaysSo(t *testing.T) {
 		t.Errorf("body = %q, want it to say why", rec.Body.String())
 	}
 }
+
+// CortexDB liveview writes <base href="/" data-cortexdb-base> when reached over
+// loopback HTTP; the proxy must rebase it to /graph/ so relative ./assets/* and
+// api/* URLs resolve under the proxy mount instead of the app root.
+func TestProxyRebasesCortexBaseTag(t *testing.T) {
+	for _, tag := range []string{
+		`<base href="/" data-cortexdb-base>`,
+		`<base href="/" data-cortexdb-base />`,
+	} {
+		t.Run(tag, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				_, _ = io.WriteString(w, `<!doctype html><html><head>`+tag+`<script src="./assets/index.js"></script></head><body></body></html>`)
+			}))
+			defer srv.Close()
+
+			h := NewGraphProxy(func() string { return srv.URL })
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodGet, GraphProxyPrefix+"/?theme=ember&mode=light", nil)
+			req.Header.Set("Accept-Encoding", "gzip")
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status %d", rec.Code)
+			}
+			body := rec.Body.String()
+			want := `<base href="/graph/" data-cortexdb-base>`
+			if !strings.Contains(body, want) {
+				t.Fatalf("body missing %q: %s", want, body)
+			}
+			if strings.Contains(body, `href="/"`) {
+				t.Fatalf("body still has root base href: %s", body)
+			}
+		})
+	}
+}
+
+func TestProxyGuardsBrokenKapsuleLinkInGraphViewBundle(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/javascript")
+		w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		_, _ = io.WriteString(w, `function f_(e,t){let n=new t;return{linkProp:function(t){return{default:n[t](),onChange(n,r){r[e][t](n)},triggerUpdate:!1}}}}`)
+	}))
+	defer srv.Close()
+
+	h := NewGraphProxy(func() string { return srv.URL })
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, GraphProxyPrefix+"/assets/GraphView-Drt9vzUy.js", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d", rec.Code)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, `typeof n[t]==="function"`) || !strings.Contains(body, `typeof r[e][t]==="function"`) {
+		t.Fatalf("GraphView bundle not patched: %s", body)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-cache" {
+		t.Fatalf("Cache-Control = %q, want no-cache", cc)
+	}
+}

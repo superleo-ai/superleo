@@ -26,3 +26,38 @@ func TestUpcomingMeetingsAreShownOnceWithinTheWeek(t *testing.T) {
 		t.Fatalf("time %v", m.At)
 	}
 }
+
+func TestFleetAttentionEmitsTerminalWaitsAndActiveRateLimits(t *testing.T) {
+	loc := time.FixedZone("CST", 8*3600)
+	now := time.Date(2026, 12, 31, 12, 0, 0, 0, loc)
+	resets := time.Date(2026, 12, 31, 13, 10, 0, 0, loc).Unix()
+	ov := FleetOverviewData{
+		Agents: []FleetAgentMetric{
+			{ID: "claude.air", CLI: "claude", Machine: "air", Plan: "Pro", Limited: true, LimitKind: "5h", ResetsAt: resets, TermIdle: 1},
+			{ID: "codex", CLI: "codex", Limited: true, LimitKind: "5h", ResetsAt: now.Add(-time.Minute).Unix(), TermIdle: 1}, // expired
+			{ID: "claude", CLI: "claude", Limited: true, LimitKind: "5h"},                                                    // no reset & unused
+		},
+		Sessions: []FleetSessionMetric{
+			{
+				AgentID: "agy", CLI: "agy", ConvID: "term:|agy|abc", Project: "superleo",
+				State: actWaiting, Wait: "permission", Tool: "Bash", Source: "terminal",
+				Since: now.Add(-2 * time.Minute).Format(time.RFC3339),
+			},
+			{
+				AgentID: "claude.air", CLI: "claude", Machine: "air", ConvID: "term:air|claude|71eb",
+				Project: "qi", State: "limited", Source: "terminal", Limited: true, LimitKind: "5h", ResetsAt: resets,
+			},
+		},
+	}
+
+	items := fleetAttentionItems(ov, now)
+	if len(items) != 2 {
+		t.Fatalf("want 2 decision items (terminal wait + active limit), got %+v", items)
+	}
+	if items[0].Kind != "terminal" || items[0].Ref != "term:|agy|abc" || items[0].Level != "needs" {
+		t.Fatalf("terminal item mismatch: %+v", items[0])
+	}
+	if items[1].Kind != "limit" || items[1].Ref != "claude.air" || items[1].Detail != "qi · resets 13:10 · Pro" {
+		t.Fatalf("limit item mismatch: %+v", items[1])
+	}
+}

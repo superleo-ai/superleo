@@ -344,8 +344,14 @@ func AssetMiddleware(a *App) func(http.Handler) http.Handler {
 
 func (a *App) assetMiddleware(next http.Handler) http.Handler {
 	next = NoCache(next)
+	localGraph := backend.NewGraphProxy(func() string {
+		if sv := a.graphs.Running(); sv != nil {
+			return sv.URL()
+		}
+		return ""
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/graph/") {
+		if !strings.HasPrefix(r.URL.Path, "/graph/") && r.URL.Path != "/graph" {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -353,7 +359,7 @@ func (a *App) assetMiddleware(next http.Handler) http.Handler {
 		l := a.hiveLink.link
 		a.hiveLink.mu.Unlock()
 		if l == nil {
-			next.ServeHTTP(w, r)
+			localGraph.ServeHTTP(w, r)
 			return
 		}
 		target, err := url.Parse(l.URL)

@@ -250,6 +250,79 @@ func (t *ccActivity) observe(ev ccHookEvent, now time.Time) bool {
 	return s.CCActivitySession != before
 }
 
+// observeDiscovered records a running Claude Code session found from its
+// ~/.claude/sessions/<pid>.json metadata file (e.g. a session that started
+// before SuperLeo hooks were installed). Recent hook events take priority.
+func (t *ccActivity) observeDiscovered(id, cwd, tty, state string, started, now time.Time, pid int) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return false
+	}
+	if state == "" {
+		state = actIdle
+	}
+	if started.IsZero() {
+		started = now
+	}
+	s := t.sessions[id]
+	if s != nil {
+		// If real Claude Code hooks updated this session recently (s.pid == 0),
+		// keep the richer hook-reported state & tool info intact.
+		if s.pid == 0 && now.Sub(s.Last) < 30*time.Second {
+			if s.tty == "" && tty != "" {
+				s.tty = tty
+			}
+			return false
+		}
+		before := s.CCActivitySession
+		s.Last = now
+		if pid > 0 {
+			s.pid = pid
+		}
+		if p := projectName(cwd); p != "" {
+			s.Project = clipField(p)
+		}
+		if tty != "" {
+			s.tty = tty
+		}
+		if s.State != state {
+			s.State, s.Wait, s.Since = state, "", now
+		}
+		return s.CCActivitySession != before
+	}
+	s = &ccActSession{
+		CCActivitySession: CCActivitySession{
+			ID:      id,
+			Project: clipField(projectName(cwd)),
+			State:   state,
+			Since:   now,
+			Started: started,
+			Last:    now,
+		},
+		tty: tty,
+		pid: pid,
+	}
+	t.sessions[id] = s
+	t.trim()
+	return true
+}
+
+// pruneDeadDiscovered drops sessions discovered by PID whose process exited.
+func (t *ccActivity) pruneDeadDiscovered(alive map[int]bool) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	changed := false
+	for id, s := range t.sessions {
+		if s.pid > 0 && !alive[s.pid] {
+			delete(t.sessions, id)
+			changed = true
+		}
+	}
+	return changed
+}
+
 // trim keeps the most recently heard sessions when there are too many.
 func (t *ccActivity) trim() {
 	if len(t.sessions) <= maxActSessions {

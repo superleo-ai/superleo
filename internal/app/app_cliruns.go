@@ -92,6 +92,12 @@ type CLIRun struct {
 	// Base is the commit the repository was at when a run started from a
 	// page began, so a review can read what the run changed (app_review.go).
 	Base string `json:"base,omitempty"`
+	// Branch, Worktree, and RepoRoot record Git context so the Coding
+	// Workbench can group worktree threads under their parent repository and
+	// display live branch / diff / PR controls.
+	Branch   string `json:"branch,omitempty"`
+	Worktree bool   `json:"worktree,omitempty"`
+	RepoRoot string `json:"repoRoot,omitempty"`
 	// ReadOnly marks a run that was started unable to change anything: a
 	// debate step (app_debate.go).
 	ReadOnly bool          `json:"readOnly,omitempty"`
@@ -132,6 +138,10 @@ type cliStart struct {
 	// ReadOnly runs the CLI unable to change files (cliReadOnlyArgs).
 	ReadOnly              bool
 	Thread, Session, Chat string
+	// Worktree and Branch carry explicit worktree creation context.
+	Worktree bool
+	Branch   string
+	RepoRoot string
 	// Origin is who handed the run out, kept with it.
 	Origin string
 	// Prev is the run this one continues, if any.
@@ -243,6 +253,182 @@ func (a *App) StartCLIRun(agent, prompt, cwd, model string, ask bool) (CLIRun, e
 	return r, nil
 }
 
+// StartCodingThread starts a coding agent thread, optionally provisioning an
+// isolated Git worktree and branch first.
+func (a *App) StartCodingThread(req CodingThreadStart) (CLIRun, error) {
+	prompt := strings.TrimSpace(req.Prompt)
+	if prompt == "" {
+		return CLIRun{}, errors.New("the prompt is empty")
+	}
+	cwd := strings.TrimSpace(req.Cwd)
+	branch := strings.TrimSpace(req.Branch)
+	repoRoot := ""
+	worktree := false
+	if req.Worktree {
+		if _, _, remote := splitRemoteCLI(strings.TrimSpace(req.Agent)); remote {
+			return CLIRun{}, errors.New("worktree isolation is only available for local agents")
+		}
+		if branch == "" {
+			branch = slugifyBranch(prompt)
+		}
+		wt, err := a.CodingWorktreeCreate(cwd, branch, req.BaseBranch)
+		if err != nil {
+			return CLIRun{}, err
+		}
+		cwd = wt.Path
+		branch = wt.Branch
+		repoRoot = wt.RepoRoot
+		worktree = true
+	}
+	r, err := a.startCLIRun(cliStart{
+		Agent:    req.Agent,
+		Prompt:   prompt,
+		Cwd:      cwd,
+		Model:    strings.TrimSpace(req.Model),
+		Ask:      req.Ask,
+		Worktree: worktree,
+		Branch:   branch,
+		RepoRoot: repoRoot,
+		Origin:   "a page",
+	})
+	if err != nil {
+		if worktree && cwd != "" {
+			_ = a.CodingWorktreeRemove(cwd, true)
+		}
+		return CLIRun{}, err
+	}
+	return r, nil
+}
+
+// DeleteCLIThread removes all runs in a coding thread from history (cancelling
+// any still running) and optionally removes its managed Git worktree.
+func (a *App) DeleteCLIThread(threadID string, removeWorktree bool) error {
+	threadID = strings.TrimSpace(threadID)
+	if threadID == "" {
+		return errors.New("thread id is empty")
+	}
+	s := a.cliStore()
+	s.mu.Lock()
+	var (
+		ids      []string
+		cancels  []context.CancelFunc
+		wtDir    string
+		isWT     bool
+		foundAny bool
+	)
+	for id, r := range s.runs {
+		if r.Thread != threadID {
+			continue
+		}
+		foundAny = true
+		ids = append(ids, id)
+		if c := s.cancels[id]; c != nil {
+			cancels = append(cancels, c)
+		}
+		if r.Worktree && r.Cwd != "" {
+			isWT = true
+			wtDir = r.Cwd
+		}
+	}
+	s.mu.Unlock()
+	if !foundAny {
+		return nil
+	}
+	for _, c := range cancels {
+		c()
+	}
+	s.mu.Lock()
+	for _, id := range ids {
+		delete(s.runs, id)
+		delete(s.cancels, id)
+		delete(s.watch, id)
+		delete(s.done, id)
+		if live := s.live[id]; live != nil {
+			live.forget()
+			delete(s.live, id)
+		}
+	}
+	s.saveLocked()
+	s.mu.Unlock()
+	if removeWorktree && isWT && wtDir != "" && isManagedCodingWorktree(normalizeDirPath(wtDir)) {
+		_ = a.CodingWorktreeRemove(wtDir, true)
+	}
+	a.emit("cli:thread-deleted", map[string]any{"thread": threadID})
+	return nil
+}
+
+// HandoffCLIThread switches a thread to another coding agent in the same
+// workspace/worktree, carrying over a compact summary of prior turns and
+// current git state so the new agent can continue seamlessly.
+func (a *App) HandoffCLIThread(threadID, targetAgent, targetModel, instruction string) (CLIRun, error) {
+	threadID = strings.TrimSpace(threadID)
+	targetAgent = strings.TrimSpace(targetAgent)
+	if threadID == "" || targetAgent == "" {
+		return CLIRun{}, errors.New("thread id and target agent are required")
+	}
+	s := a.cliStore()
+	s.mu.Lock()
+	var threadRuns []*CLIRun
+	for _, r := range s.runs {
+		if r.Thread == threadID {
+			cp := *r
+			threadRuns = append(threadRuns, &cp)
+		}
+	}
+	s.mu.Unlock()
+	if len(threadRuns) == 0 {
+		return CLIRun{}, fmt.Errorf("no thread %s", threadID)
+	}
+	sort.Slice(threadRuns, func(i, j int) bool { return threadRuns[i].Started.Before(threadRuns[j].Started) })
+	last := threadRuns[len(threadRuns)-1]
+	if last.State == "running" {
+		return CLIRun{}, errors.New("wait for the current turn to finish or stop it before switching agents")
+	}
+
+	var ctxBuf strings.Builder
+	ctxBuf.WriteString("You are taking over an existing coding thread in this workspace.\n")
+	if last.Branch != "" {
+		fmt.Fprintf(&ctxBuf, "Branch: %s\n", last.Branch)
+	}
+	ctxBuf.WriteString("\nPrevious turns summary:\n")
+	start := 0
+	if len(threadRuns) > 4 {
+		start = len(threadRuns) - 4
+	}
+	for _, r := range threadRuns[start:] {
+		fmt.Fprintf(&ctxBuf, "- User (%s): %s\n", r.Agent, cliClip(r.Prompt, 300))
+		ans := strings.TrimSpace(r.Summary)
+		if ans == "" {
+			ans = a.lastAnswer(r.ID)
+		}
+		if ans != "" {
+			fmt.Fprintf(&ctxBuf, "  Result: %s\n", cliClip(ans, 400))
+		}
+	}
+	if st, err := debate.GitRun(last.Cwd, nil, "status", "--short"); err == nil && strings.TrimSpace(st) != "" {
+		fmt.Fprintf(&ctxBuf, "\nCurrent git status:\n%s\n", cliClip(strings.TrimSpace(st), 800))
+	}
+	ins := strings.TrimSpace(instruction)
+	if ins == "" {
+		ins = "Continue from where the previous agent left off, verify the current state of the workspace, and complete any remaining work."
+	}
+	fmt.Fprintf(&ctxBuf, "\nNew instruction:\n%s", ins)
+
+	return a.startCLIRun(cliStart{
+		Agent:    targetAgent,
+		Prompt:   ctxBuf.String(),
+		Cwd:      last.Cwd,
+		Model:    strings.TrimSpace(targetModel),
+		Ask:      last.Ask,
+		Thread:   threadID,
+		Worktree: last.Worktree,
+		Branch:   last.Branch,
+		RepoRoot: last.RepoRoot,
+		Origin:   last.Origin,
+		Prev:     last,
+	})
+}
+
 // FollowUpCLIRun continues a run's CLI session with another prompt.
 func (a *App) FollowUpCLIRun(id, prompt string) (CLIRun, error) {
 	return a.followUpCLIRun(id, prompt, func(*cliStart) {})
@@ -275,7 +461,8 @@ func (a *App) followUpCLIRun(id, prompt string, tune func(*cliStart)) (CLIRun, e
 		return CLIRun{}, fmt.Errorf("%s did not report a session to continue", p.Agent)
 	}
 	o := cliStart{Agent: p.Agent, Prompt: prompt, Cwd: p.Cwd, Model: p.Model, Ask: p.Ask,
-		Thread: p.Thread, Session: p.Session, Chat: p.Chat, Origin: p.Origin, Prev: &p}
+		Thread: p.Thread, Session: p.Session, Chat: p.Chat, Origin: p.Origin,
+		Worktree: p.Worktree, Branch: p.Branch, RepoRoot: p.RepoRoot, Prev: &p}
 	tune(&o)
 	return a.startCLIRun(o)
 }
@@ -359,9 +546,23 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 	if thread == "" {
 		thread = id
 	}
+	repoRoot := o.RepoRoot
+	branch := o.Branch
+	worktree := o.Worktree
+	if repoRoot == "" && o.Queen == nil {
+		if rRoot, mainRoot, isWT := gitRepoRoots(dir); rRoot != "" {
+			repoRoot = mainRoot
+			if branch == "" {
+				branch = gitCurrentBranch(dir)
+			}
+			if isWT {
+				worktree = true
+			}
+		}
+	}
 	run := &CLIRun{ID: id, Thread: thread, Agent: agent, Prompt: prompt, Cwd: dir, Model: model,
 		Session: session, Ask: ask, Chat: o.Chat, Queen: o.Queen != nil, Origin: o.Origin, State: "running", Started: time.Now(),
-		ReadOnly: o.ReadOnly}
+		ReadOnly: o.ReadOnly, Branch: branch, Worktree: worktree, RepoRoot: repoRoot}
 	if o.Prev == nil && o.Queen == nil && !o.ReadOnly {
 		run.Base = debate.GitHead(dir)
 	}
@@ -658,7 +859,21 @@ func (a *App) cliCwd(raw string, roots []string) (string, error) {
 			return dir, nil
 		}
 	}
+	if isManagedCodingWorktree(dir) || isPinnedCodingDir(dir) {
+		return dir, nil
+	}
 	return "", fmt.Errorf("%s is outside the workspace and the allowed roots", raw)
+}
+
+// validateLocalCLI checks that a local coding CLI (either ACP-native like agy/grok
+// or an agentexec provider like codex/pi/opencode) is enabled and installed.
+func (a *App) validateLocalCLI(agent string) (backend.ExternalAgents, error) {
+	if isACPAgent(agent) {
+		ext, _, err := a.acpExtAndBinary(agent)
+		return ext, err
+	}
+	_, ext, err := a.cliProvider(agent)
+	return ext, err
 }
 
 // cliAllowed is the workspace, then the roots, as real absolute paths.
@@ -751,6 +966,11 @@ func tomlStrings(ss []string) string {
 }
 
 func cliExpandHome(p string) string {
+	if p == "~" {
+		if h, err := os.UserHomeDir(); err == nil {
+			return h
+		}
+	}
 	if strings.HasPrefix(p, "~/") {
 		if h, err := os.UserHomeDir(); err == nil {
 			return filepath.Join(h, p[2:])

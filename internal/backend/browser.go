@@ -826,7 +826,7 @@ func externalBrowserSection(mode string) string {
 	switch mode {
 	case BrowserModeChrome:
 		return `
-- A real browser is yours through the "browser" MCP server (open, snapshot for refs, click, fill/type, press, scroll, get_text, screenshot, back, tab_*). Use it when a page needs a login, clicks, a form or scripts, or the person wants to watch. The person sees it live and can take over.
+- A real browser is yours through the "browser" MCP server (open, snapshot for refs, click, fill/type, press, scroll, get_text, screenshot, back, tab_*). Prefer it over desktop accessibility tools (superleo_desktop_*) whenever opening, reading, or interacting with web pages — it opens tabs in the dedicated "SuperLeo" tab group in the person's Chrome, where they can watch live and take over.
 - It is the person's own Chrome, signed in as them. Before anything that buys, sends, posts, deletes, or changes an account, stop and ask.`
 	case BrowserModeOwn:
 		return `

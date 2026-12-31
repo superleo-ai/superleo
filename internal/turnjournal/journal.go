@@ -56,6 +56,7 @@ type TurnTrace struct {
 	By      string       `json:"by,omitempty"`
 	Tools   int          `json:"tools,omitempty"`
 	Chars   int          `json:"chars,omitempty"`
+	Partial string       `json:"partial,omitempty"`
 	CostUSD float64      `json:"costUsd,omitempty"`
 	Error   string       `json:"error,omitempty"`
 	Events  []TraceEvent `json:"events,omitempty"`
@@ -180,8 +181,8 @@ func (j *Journal) record(name string, p map[string]any) {
 	turn := shortID(id)
 	switch name {
 	case "chat:turn":
-		t.Message = clip(str("message"), 200)
-		j.note(t, now, TraceEvent{Name: name, Text: t.Message})
+		t.Message = clip(str("message"), 4000)
+		j.note(t, now, TraceEvent{Name: name, Text: clip(t.Message, 200)})
 		slog.Info("turn started", "turn", turn, "session", t.Session, "message", clip(str("message"), 80))
 	case "chat:event":
 		typ := str("type")
@@ -199,6 +200,14 @@ func (j *Journal) record(name string, p map[string]any) {
 				slog.Info("turn first words", "turn", turn, "after", now.Sub(t.started).Round(100*time.Millisecond), "engine", who)
 			}
 			t.Chars += len([]rune(c))
+			if len(t.Partial) < 32000 {
+				t.Partial += c
+			}
+			t.last, t.quietSaid = now, false
+		case "tombstone":
+			if str("debugType") == "retry" {
+				t.Partial = ""
+			}
 			t.last, t.quietSaid = now, false
 		case "tool_call":
 			t.Tools++
@@ -240,6 +249,7 @@ func (j *Journal) record(name string, p map[string]any) {
 		}
 	case "chat:done", "chat:error", "chat:cancelled":
 		t.State = map[string]string{"chat:done": "done", "chat:error": "error", "chat:cancelled": "cancelled"}[name]
+		t.Partial = ""
 		t.Ms = now.Sub(t.started).Milliseconds()
 		if c, ok := p["costUsd"].(float64); ok {
 			t.CostUSD = c

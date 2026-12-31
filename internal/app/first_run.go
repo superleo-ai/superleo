@@ -208,6 +208,19 @@ var signedInChecks = map[string]func(bin string) bool{
 		st, err := os.Stat(filepath.Join(home, ".grok", "auth.json"))
 		return err == nil && !st.IsDir() && st.Size() > 0
 	},
+	// Antigravity CLI keeps its signed-in profile under ~/.gemini.
+	"agy": func(string) bool {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return false
+		}
+		for _, sub := range []string{filepath.Join(".gemini", "antigravity-cli"), filepath.Join(".gemini", "antigravity"), ".gemini"} {
+			if st, err := os.Stat(filepath.Join(home, sub)); err == nil && st.IsDir() {
+				return true
+			}
+		}
+		return false
+	},
 }
 
 // opencodeHasKey reports whether opencode has a model it can call: a

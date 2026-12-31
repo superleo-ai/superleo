@@ -184,6 +184,38 @@ func (l *ccLocal) observe(ev *ccHookEvent, now time.Time) string {
 	return reply
 }
 
+// observeDiscovered registers an already-running Claude Code session found
+// from ~/.claude/sessions/<pid>.json so ReplyToSession can reach its terminal
+// immediately even before hooks fire.
+func (l *ccLocal) observeDiscovered(id, cwd, tty, state string, now time.Time) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	s := l.sessions[id]
+	if s == nil {
+		s = &ccLocalSession{ID: id, State: state}
+		l.sessions[id] = s
+	} else if s.State != ccEnded && s.State != ccPermission && now.Sub(s.Seen) >= 30*time.Second {
+		s.State = state
+	}
+	if cwd != "" && s.Cwd == "" {
+		s.Cwd = cwd
+	}
+	if tty != "" && s.TTY != tty {
+		s.TTY = tty
+		l.sightings = append(l.sightings, reach.Sighting{SessionID: id, TTY: tty})
+		if n := len(l.sightings); n > maxSightings {
+			l.sightings = append([]reach.Sighting(nil), l.sightings[n-maxSightings:]...)
+		}
+	}
+	if s.Seen.IsZero() {
+		s.Seen = now
+	}
+}
+
 // CCDelivery is what became of an answer sent to a terminal session.
 type CCDelivery struct {
 	// Via is how it went: "tmux", "terminal" (typed into the iTerm2 tab) or
@@ -406,13 +438,25 @@ func (a *App) forwardCCEvent(ev ccHookEvent) {
 // reports, and an answer parked for it comes back the same way.
 func (a *App) serveCCHookSocket(ctx context.Context) {
 	path := filepath.Join(backend.DataDir(), ccHookSocketName)
-	if _, err := os.Stat(path); err == nil {
-		if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
-			c.Close()
-			slog.InfoContext(ctx, "cc relay: another SuperLeo already listens; hooks go there", "path", path)
-			return
+	loggedBusy := false
+	for {
+		if _, err := os.Stat(path); err == nil {
+			if c, err := net.DialTimeout("unix", path, time.Second); err == nil {
+				c.Close()
+				if !loggedBusy {
+					slog.InfoContext(ctx, "cc relay: another SuperLeo already listens; waiting to take over", "path", path)
+					loggedBusy = true
+				}
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(2 * time.Second):
+					continue
+				}
+			}
+			_ = os.Remove(path) // left behind by a process that is gone
 		}
-		_ = os.Remove(path) // left behind by a process that is gone
+		break
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		slog.WarnContext(ctx, "cc relay", "error", err)

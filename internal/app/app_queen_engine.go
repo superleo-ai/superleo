@@ -636,22 +636,26 @@ func (a *App) queenKitFor(engine string, s *backend.Settings) (*QueenKit, error)
 		}
 	}
 	// On this machine the engine gets SuperLeo's own browser, attached the
-	// way the person chose, in place of any agent-browser of their config.
+	// way the person chose, always under the canonical "browser" MCP name that
+	// the queen prompt names (replacing any duplicate agent-browser config).
 	if !remote {
 		a.mu.Lock()
 		svc := a.svc
 		a.mu.Unlock()
 		if own, ok := svc.BrowserEngineServer(); ok {
-			name := backend.BrowserMCPName
 			for n, e := range kit.Servers {
+				if n == backend.BrowserMCPName {
+					continue
+				}
 				if m, _ := e.(map[string]any); m != nil {
 					if cmd, _ := m["command"].(string); strings.HasPrefix(filepath.Base(cmd), "agent-browser") {
-						name = n
+						delete(kit.Servers, n)
+						kit.Required = slices.DeleteFunc(kit.Required, func(r string) bool { return r == n })
 					}
 				}
 			}
-			kit.Servers[name] = own
-			browserRule := "mcp__" + name
+			kit.Servers[backend.BrowserMCPName] = own
+			browserRule := "mcp__" + backend.BrowserMCPName
 			if !slices.Contains(kit.Allowed, browserRule) {
 				kit.Allowed = append(kit.Allowed, browserRule)
 			}

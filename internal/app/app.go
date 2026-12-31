@@ -275,8 +275,10 @@ type App struct {
 	approvalMu sync.Mutex
 	// Agent CLI runs started from the Agents page or the phone, and the
 	// loopback MCP server their permission prompts come through.
-	cli     *cliRunStore
-	cliOnce sync.Once
+	cli       *cliRunStore
+	cliOnce   sync.Once
+	terms     *termStore
+	termsOnce sync.Once
 	// Debates and implement-review tracks (internal/debate, app_debate.go, app_review.go);
 	// stepRun, when set, runs their steps in place of real CLIs (tests).
 	debates    *debate.Store
@@ -448,6 +450,9 @@ func (a *App) Shutdown(ctx context.Context) {
 	// A queen going on purpose says she will be back, before anything of
 	// her stops: her members wait instead of electing another.
 	a.announceRestart()
+	// Free the agent door ports immediately so a restarting instance can claim
+	// :43782/:43781 without waiting for slow MCP/scheduler teardown.
+	a.stopAgentDoor()
 	a.stopHive()
 	a.stopTaskBoard()
 	a.stopLocalHive()
@@ -459,6 +464,7 @@ func (a *App) Shutdown(ctx context.Context) {
 	// drain, and stopCompanion takes a.mu itself to unhook the server. An open
 	// browser tab must not outlive the app it is a window onto.
 	_ = a.graphs.Close()
+	a.stopTerminals()
 	a.stopPhoneLink()
 	a.stopCompanion()
 	a.actionsV.Close() // nil-safe: never built when no button was pressed
