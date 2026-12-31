@@ -144,10 +144,13 @@ type SessionResult struct {
 	} `json:"modes,omitempty"`
 }
 
-// PromptBlock is one content part in session/prompt.
+// PromptBlock is one content part in session/prompt (text, image, or resource).
 type PromptBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text,omitempty"`
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`
+	MimeType string `json:"mimeType,omitempty"`
+	URI      string `json:"uri,omitempty"`
 }
 
 // Usage is the token accounting returned on session/prompt completion.

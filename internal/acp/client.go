@@ -24,15 +24,17 @@ import (
 
 // Config configures a spawned ACP stdio server process.
 type Config struct {
-	Binary       string
-	Args         []string
-	Dir          string
-	Env          []string
-	ClientName   string
-	ClientVer    string
-	OnUpdate     func(Update)
-	OnPermission func(ctx context.Context, req PermissionRequest) PermissionDecision
-	OnStderr     func(line string)
+	Binary            string
+	Args              []string
+	Dir               string
+	Env               []string
+	ClientName        string
+	ClientVer         string
+	EnableClientTools bool
+	ReadOnly          bool
+	OnUpdate          func(Update)
+	OnPermission      func(ctx context.Context, req PermissionRequest) PermissionDecision
+	OnStderr          func(line string)
 }
 
 type rpcError struct {
@@ -81,6 +83,9 @@ type Client struct {
 	closed  bool
 	readErr error
 	done    chan struct{}
+
+	handlerMu sync.RWMutex
+	terms     *termManager
 
 	closeOnce sync.Once
 	waitDone  chan struct{}
@@ -135,6 +140,7 @@ func Start(ctx context.Context, cfg Config) (*Client, error) {
 		life:     life,
 		pending:  map[string]chan rpcResponse{},
 		done:     make(chan struct{}),
+		terms:    newTermManager(),
 		waitDone: make(chan struct{}),
 	}
 	go c.readStderr(stderr)
@@ -158,11 +164,48 @@ func (c *Client) PID() int {
 	return c.cmd.Process.Pid
 }
 
+// Alive reports whether the ACP subprocess and stdio loop are still running.
+func (c *Client) Alive() bool {
+	if c == nil {
+		return false
+	}
+	select {
+	case <-c.done:
+		return false
+	case <-c.waitDone:
+		return false
+	default:
+		return c.life.Err() == nil
+	}
+}
+
+// SetHandlers swaps the per-turn update, permission, and stderr callbacks on a
+// live pooled client without restarting the subprocess.
+func (c *Client) SetHandlers(
+	onUpdate func(Update),
+	onPermission func(ctx context.Context, req PermissionRequest) PermissionDecision,
+	onStderr func(line string),
+) {
+	c.handlerMu.Lock()
+	c.cfg.OnUpdate = onUpdate
+	c.cfg.OnPermission = onPermission
+	c.cfg.OnStderr = onStderr
+	c.handlerMu.Unlock()
+}
+
 // Initialize performs the ACP initialize handshake.
 func (c *Client) Initialize(ctx context.Context) (InitializeResult, error) {
+	caps := map[string]any{}
+	if c.cfg.EnableClientTools {
+		caps["fs"] = map[string]any{
+			"readTextFile":  true,
+			"writeTextFile": !c.cfg.ReadOnly,
+		}
+		caps["terminal"] = !c.cfg.ReadOnly
+	}
 	params := map[string]any{
 		"protocolVersion":    ProtocolVersion,
-		"clientCapabilities": map[string]any{},
+		"clientCapabilities": caps,
 		"clientInfo": map[string]any{
 			"name":    c.cfg.ClientName,
 			"version": c.cfg.ClientVer,
@@ -278,10 +321,15 @@ func (c *Client) Cancel(sessionID string) error {
 	return c.notify("session/cancel", map[string]any{"sessionId": sessionID})
 }
 
-// Prompt sends one user turn and waits for it to complete while streaming
-// updates to Config.OnUpdate. Cancelling ctx sends session/cancel and waits
-// briefly for the server to settle before returning ctx.Err().
+// Prompt sends one text user turn and waits for it to complete.
 func (c *Client) Prompt(ctx context.Context, sessionID, text string) (PromptResult, error) {
+	return c.PromptBlocks(ctx, sessionID, []PromptBlock{{Type: "text", Text: text}})
+}
+
+// PromptBlocks sends a multimodal prompt (text, images, resources) and waits
+// for it to complete while streaming updates to OnUpdate. Cancelling ctx sends
+// session/cancel and waits briefly for the server to settle.
+func (c *Client) PromptBlocks(ctx context.Context, sessionID string, blocks []PromptBlock) (PromptResult, error) {
 	stopCancel := context.AfterFunc(ctx, func() {
 		_ = c.Cancel(sessionID)
 	})
@@ -289,7 +337,7 @@ func (c *Client) Prompt(ctx context.Context, sessionID, text string) (PromptResu
 
 	params := map[string]any{
 		"sessionId": sessionID,
-		"prompt":    []PromptBlock{{Type: "text", Text: text}},
+		"prompt":    blocks,
 	}
 	var out PromptResult
 	err := c.call(ctx, "session/prompt", params, &out)
@@ -299,6 +347,7 @@ func (c *Client) Prompt(ctx context.Context, sessionID, text string) (PromptResu
 // Close shuts down the ACP subprocess cleanly.
 func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
+		c.terms.closeAll()
 		c.cancel()
 		c.writeMu.Lock()
 		_ = c.stdin.Close()
@@ -465,13 +514,18 @@ func (c *Client) handleLine(line []byte) {
 		go c.handleServerRequest(env.ID, env.Method, env.Params)
 	case env.Method != "":
 		// Server → Client notification (e.g. session/update).
-		if env.Method == "session/update" && c.cfg.OnUpdate != nil {
-			var p struct {
-				SessionID string `json:"sessionId"`
-				Update    Update `json:"update"`
-			}
-			if json.Unmarshal(env.Params, &p) == nil {
-				c.cfg.OnUpdate(p.Update)
+		if env.Method == "session/update" {
+			c.handlerMu.RLock()
+			onUpd := c.cfg.OnUpdate
+			c.handlerMu.RUnlock()
+			if onUpd != nil {
+				var p struct {
+					SessionID string `json:"sessionId"`
+					Update    Update `json:"update"`
+				}
+				if json.Unmarshal(env.Params, &p) == nil {
+					onUpd(p.Update)
+				}
 			}
 		}
 	case hasID:
@@ -492,6 +546,9 @@ func (c *Client) handleLine(line []byte) {
 }
 
 func (c *Client) handleServerRequest(rawID json.RawMessage, method string, params json.RawMessage) {
+	if c.handleClientToolRequest(rawID, method, params) {
+		return
+	}
 	if method != "session/request_permission" {
 		_ = c.writeJSON(map[string]any{
 			"jsonrpc": "2.0",
@@ -509,9 +566,12 @@ func (c *Client) handleServerRequest(rawID json.RawMessage, method string, param
 		})
 		return
 	}
+	c.handlerMu.RLock()
+	onPerm := c.cfg.OnPermission
+	c.handlerMu.RUnlock()
 	var dec PermissionDecision
-	if c.cfg.OnPermission != nil {
-		dec = c.cfg.OnPermission(c.life, req)
+	if onPerm != nil {
+		dec = onPerm(c.life, req)
 	} else {
 		dec = PermissionDecision{Allow: false}
 	}

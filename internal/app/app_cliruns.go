@@ -518,7 +518,7 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 		acpBin   string
 		err      error
 	)
-	if isACPAgent(agent) {
+	if a.isACPAgentFor(agent) {
 		if o.Queen != nil && !canThinkForQueen(agent) {
 			return CLIRun{}, fmt.Errorf("%s cannot think for the queen", agent)
 		}
@@ -566,7 +566,7 @@ func (a *App) startCLIRun(o cliStart) (CLIRun, error) {
 	if o.Prev == nil && o.Queen == nil && !o.ReadOnly {
 		run.Base = debate.GitHead(dir)
 	}
-	if isACPAgent(agent) {
+	if a.isACPAgentFor(agent) {
 		return a.startACPRun(o, run, ext, acpBin)
 	}
 
@@ -868,7 +868,7 @@ func (a *App) cliCwd(raw string, roots []string) (string, error) {
 // validateLocalCLI checks that a local coding CLI (either ACP-native like agy/grok
 // or an agentexec provider like codex/pi/opencode) is enabled and installed.
 func (a *App) validateLocalCLI(agent string) (backend.ExternalAgents, error) {
-	if isACPAgent(agent) {
+	if a.isACPAgentFor(agent) {
 		ext, _, err := a.acpExtAndBinary(agent)
 		return ext, err
 	}

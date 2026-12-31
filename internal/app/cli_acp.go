@@ -26,8 +26,36 @@ import (
 	"github.com/liliang-cn/superleo/internal/backend"
 )
 
-// isACPAgent reports whether agent is driven natively over ACP stdio JSON-RPC.
+// isACPAgent reports whether agent is a built-in ACP stdio JSON-RPC agent.
 func isACPAgent(agent string) bool { return agent == "agy" || agent == "grok" }
+
+// customACPTool returns a user-defined CodingTool that speaks ACP, if any.
+func (a *App) customACPTool(agent string) (backend.CodingTool, bool) {
+	if a == nil {
+		return backend.CodingTool{}, false
+	}
+	a.mu.Lock()
+	var tools []backend.CodingTool
+	if a.settings != nil {
+		tools = a.settings.ExternalAgents.Custom
+	}
+	a.mu.Unlock()
+	for _, t := range tools {
+		if t.ID == agent && isCustomACPTool(t) {
+			return t, true
+		}
+	}
+	return backend.CodingTool{}, false
+}
+
+// isACPAgentFor reports whether agent (built-in or custom CodingTool) speaks ACP.
+func (a *App) isACPAgentFor(agent string) bool {
+	if isACPAgent(agent) {
+		return true
+	}
+	_, ok := a.customACPTool(agent)
+	return ok
+}
 
 // acpBinaryOf resolves the executable path for an ACP agent.
 func acpBinaryOf(agent string, ext backend.ExternalAgents) (string, error) {
@@ -37,6 +65,19 @@ func acpBinaryOf(agent string, ext backend.ExternalAgents) (string, error) {
 			return "", fmt.Errorf("%s is not installed here", agent)
 		}
 		return p, nil
+	}
+	for _, t := range ext.Custom {
+		if t.ID == agent && isCustomACPTool(t) {
+			if cmdBin, _ := customACPCommand(t); cmdBin != "" {
+				if p, err := exec.LookPath(cmdBin); err == nil {
+					return p, nil
+				}
+				if st, err := os.Stat(cmdBin); err == nil && !st.IsDir() {
+					return cmdBin, nil
+				}
+				return "", fmt.Errorf("%s (%s) is not installed here", agent, cmdBin)
+			}
+		}
 	}
 	for _, c := range installedCLIs(ext.Binaries) {
 		if c.Name == agent && c.Binary != "" {
@@ -313,81 +354,133 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		}
 	}
 
-	args := a.acpStartArgs(run.Agent, run.Model, run.Ask, o.ReadOnly, o.Queen != nil)
-	client, err := acp.Start(ctx, acp.Config{
-		Binary:       binary,
-		Args:         args,
-		Dir:          run.Cwd,
-		Env:          envList,
-		ClientName:   "superleo",
-		ClientVer:    "1.0.0",
-		OnUpdate:     onUpdate,
-		OnPermission: onPermission,
-		OnStderr:     onStderr,
-	})
-	if err != nil {
-		a.finishCLIRun(run, func(r *CLIRun) {
-			r.State, r.Error = "failed", fmt.Sprintf("could not start %s acp: %v", run.Agent, err)
-		})
-		return
+	poolKey := acpPoolKey{
+		Agent:    run.Agent,
+		Session:  run.Session,
+		Cwd:      run.Cwd,
+		Model:    run.Model,
+		Ask:      run.Ask,
+		ReadOnly: o.ReadOnly,
+		Queen:    o.Queen != nil,
 	}
-	defer client.Close()
+	var (
+		client    *acp.Client
+		err       error
+		warmHit   bool
+		resumed   bool
+		sessionID string
+		sysPrompt string
+	)
+	if run.Session != "" {
+		if pooled := a.acpSessionPool().take(poolKey); pooled != nil {
+			client = pooled
+			warmHit = true
+			resumed = true
+			sessionID = run.Session
+			client.SetHandlers(onUpdate, onPermission, onStderr)
+			slog.Info("acp warm pool hit", "agent", run.Agent, "session", sessionID)
+		}
+	}
+
+	keepWarm := false
+	defer func() {
+		if client == nil {
+			return
+		}
+		if keepWarm && sessionID != "" && client.Alive() {
+			k := poolKey
+			k.Session = sessionID
+			a.acpSessionPool().put(k, client)
+			return
+		}
+		_ = client.Close()
+	}()
 
 	s := a.cliStore()
+	if !warmHit {
+		args := a.acpStartArgs(run.Agent, run.Model, run.Ask, o.ReadOnly, o.Queen != nil)
+		// Start with background context so a warm pooled client outlives this
+		// turn's ctx; individual turns cancel cleanly via PromptBlocks(ctx).
+		client, err = acp.Start(context.Background(), acp.Config{
+			Binary:            binary,
+			Args:              args,
+			Dir:               run.Cwd,
+			Env:               envList,
+			ClientName:        "superleo",
+			ClientVer:         "1.0.0",
+			EnableClientTools: true,
+			ReadOnly:          o.ReadOnly,
+			OnUpdate:          onUpdate,
+			OnPermission:      onPermission,
+			OnStderr:          onStderr,
+		})
+		if err != nil {
+			a.finishCLIRun(run, func(r *CLIRun) {
+				r.State, r.Error = "failed", fmt.Sprintf("could not start %s acp: %v", run.Agent, err)
+			})
+			return
+		}
+	}
+
 	s.mu.Lock()
 	run.PID = client.PID()
 	s.mu.Unlock()
 
-	initRes, err := client.Initialize(ctx)
-	if err != nil {
-		a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
-		return
-	}
-	if run.Agent == "grok" {
-		method, err := grokAuthMethod(initRes.AuthMethods)
+	if !warmHit {
+		initRes, err := client.Initialize(ctx)
 		if err != nil {
 			a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
 			return
 		}
-		if method != "" {
-			if err := client.Authenticate(ctx, method); err != nil {
-				a.finishACPWithError(run, ctx, fmt.Errorf("could not sign grok in: %w", err), &mu, &stderrLast)
+		if run.Agent == "grok" {
+			method, err := grokAuthMethod(initRes.AuthMethods)
+			if err != nil {
+				a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
 				return
 			}
+			if method != "" {
+				if err := client.Authenticate(ctx, method); err != nil {
+					a.finishACPWithError(run, ctx, fmt.Errorf("could not sign grok in: %w", err), &mu, &stderrLast)
+					return
+				}
+			}
 		}
-	}
 
-	var mcpServers []acp.MCPServer
-	var sysPrompt string
-	if o.Queen != nil {
-		mcpServers = acpMCPServersFromKit(o.Queen)
-		sysPrompt = o.Queen.SystemPrompt
-	}
+		var mcpServers []acp.MCPServer
+		if o.Queen != nil {
+			mcpServers = acpMCPServersFromKit(o.Queen)
+			sysPrompt = o.Queen.SystemPrompt
+		}
 
-	var appendPrompt string
-	var meta map[string]any
-	if run.Agent == "grok" {
-		meta = grokSessionMeta(sysPrompt, run.Ask, o.ReadOnly)
-	} else {
-		appendPrompt = sysPrompt
-	}
-
-	var (
-		sess    acp.SessionResult
-		resumed bool
-	)
-	if run.Session != "" {
-		sess, err = client.LoadSession(ctx, acp.LoadSessionParams{
-			SessionID:          run.Session,
-			Cwd:                run.Cwd,
-			MCPServers:         mcpServers,
-			AppendSystemPrompt: appendPrompt,
-			Meta:               meta,
-		})
-		if err == nil {
-			resumed = true
+		var appendPrompt string
+		var meta map[string]any
+		if run.Agent == "grok" {
+			meta = grokSessionMeta(sysPrompt, run.Ask, o.ReadOnly)
 		} else {
-			slog.Warn("acp session/load failed; starting fresh session", "agent", run.Agent, "session", run.Session, "error", err)
+			appendPrompt = sysPrompt
+		}
+
+		var sess acp.SessionResult
+		if run.Session != "" {
+			sess, err = client.LoadSession(ctx, acp.LoadSessionParams{
+				SessionID:          run.Session,
+				Cwd:                run.Cwd,
+				MCPServers:         mcpServers,
+				AppendSystemPrompt: appendPrompt,
+				Meta:               meta,
+			})
+			if err == nil {
+				resumed = true
+			} else {
+				slog.Warn("acp session/load failed; starting fresh session", "agent", run.Agent, "session", run.Session, "error", err)
+				sess, err = client.NewSession(ctx, acp.NewSessionParams{
+					Cwd:                run.Cwd,
+					MCPServers:         mcpServers,
+					AppendSystemPrompt: appendPrompt,
+					Meta:               meta,
+				})
+			}
+		} else {
 			sess, err = client.NewSession(ctx, acp.NewSessionParams{
 				Cwd:                run.Cwd,
 				MCPServers:         mcpServers,
@@ -395,44 +488,37 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 				Meta:               meta,
 			})
 		}
-	} else {
-		sess, err = client.NewSession(ctx, acp.NewSessionParams{
-			Cwd:                run.Cwd,
-			MCPServers:         mcpServers,
-			AppendSystemPrompt: appendPrompt,
-			Meta:               meta,
-		})
-	}
-	if err != nil {
-		a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
-		return
-	}
-	sessionID := firstNonEmpty(sess.SessionID, run.Session)
-	if sessionID != "" {
-		s.mu.Lock()
-		run.Session = sessionID
-		payload := runPayload(run)
-		s.mu.Unlock()
-		a.emit("cli:run", payload)
-	}
-
-	if o.ReadOnly {
-		if err := client.SetMode(ctx, sessionID, "plan"); err != nil {
-			slog.Warn("acp set_mode plan failed", "agent", run.Agent, "error", err)
-		}
-	}
-	if run.Agent != "grok" && run.Model != "" {
-		if err := client.SetModel(ctx, sessionID, run.Model); err != nil {
-			a.finishACPWithError(run, ctx, fmt.Errorf("model %s: %w", run.Model, err), &mu, &stderrLast)
+		if err != nil {
+			a.finishACPWithError(run, ctx, err, &mu, &stderrLast)
 			return
 		}
-	}
-	// Grok's user config often defaults reasoning_effort to xhigh, making
-	// ordinary queen chat turns take a minute before first words. Set medium
-	// on queen sessions (best-effort; ignored if unsupported by the model).
-	if run.Agent == "grok" && o.Queen != nil {
-		if err := client.SetConfigOption(ctx, sessionID, "reasoning_effort", "medium"); err != nil {
-			slog.Debug("grok set_config_option reasoning_effort skipped", "error", err)
+		sessionID = firstNonEmpty(sess.SessionID, run.Session)
+		if sessionID != "" {
+			s.mu.Lock()
+			run.Session = sessionID
+			payload := runPayload(run)
+			s.mu.Unlock()
+			a.emit("cli:run", payload)
+		}
+
+		if o.ReadOnly {
+			if err := client.SetMode(ctx, sessionID, "plan"); err != nil {
+				slog.Warn("acp set_mode plan failed", "agent", run.Agent, "error", err)
+			}
+		}
+		if run.Agent != "grok" && run.Model != "" {
+			if err := client.SetModel(ctx, sessionID, run.Model); err != nil {
+				a.finishACPWithError(run, ctx, fmt.Errorf("model %s: %w", run.Model, err), &mu, &stderrLast)
+				return
+			}
+		}
+		// Grok's user config often defaults reasoning_effort to xhigh, making
+		// ordinary queen chat turns take a minute before first words. Set medium
+		// on queen sessions (best-effort; ignored if unsupported by the model).
+		if run.Agent == "grok" && o.Queen != nil {
+			if err := client.SetConfigOption(ctx, sessionID, "reasoning_effort", "medium"); err != nil {
+				slog.Debug("grok set_config_option reasoning_effort skipped", "error", err)
+			}
 		}
 	}
 
@@ -444,8 +530,103 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 	}
 
 	prompting.Store(true)
-	res, err := client.Prompt(ctx, sessionID, promptToSend)
+	res, err := client.PromptBlocks(ctx, sessionID, acpPromptBlocks(promptToSend))
 	prompting.Store(false)
+
+	// If a warm pooled subprocess exited/EOF'd before emitting any answer,
+	// transparently discard it and retry once on a fresh cold-started client.
+	mu.Lock()
+	warmEmpty := strings.TrimSpace(fullAnswer.String()) == ""
+	mu.Unlock()
+	if warmHit && err != nil && warmEmpty && ctx.Err() == nil {
+		slog.Info("acp warm pool client closed before answer; retrying fresh", "agent", run.Agent, "session", sessionID, "error", err)
+		_ = client.Close()
+		client = nil
+		warmHit = false
+		resumed = false
+
+		args := a.acpStartArgs(run.Agent, run.Model, run.Ask, o.ReadOnly, o.Queen != nil)
+		client, err = acp.Start(context.Background(), acp.Config{
+			Binary:            binary,
+			Args:              args,
+			Dir:               run.Cwd,
+			Env:               envList,
+			ClientName:        "superleo",
+			ClientVer:         "1.0.0",
+			EnableClientTools: true,
+			ReadOnly:          o.ReadOnly,
+			OnUpdate:          onUpdate,
+			OnPermission:      onPermission,
+			OnStderr:          onStderr,
+		})
+		if err == nil {
+			s.mu.Lock()
+			run.PID = client.PID()
+			s.mu.Unlock()
+			var initRes acp.InitializeResult
+			initRes, err = client.Initialize(ctx)
+			if err == nil && run.Agent == "grok" {
+				var method string
+				method, err = grokAuthMethod(initRes.AuthMethods)
+				if err == nil && method != "" {
+					err = client.Authenticate(ctx, method)
+				}
+			}
+			if err == nil {
+				var mcpServers []acp.MCPServer
+				if o.Queen != nil {
+					mcpServers = acpMCPServersFromKit(o.Queen)
+					sysPrompt = o.Queen.SystemPrompt
+				}
+				var appendPrompt string
+				var meta map[string]any
+				if run.Agent == "grok" {
+					meta = grokSessionMeta(sysPrompt, run.Ask, o.ReadOnly)
+				} else {
+					appendPrompt = sysPrompt
+				}
+				var sess acp.SessionResult
+				sess, err = client.LoadSession(ctx, acp.LoadSessionParams{
+					SessionID:          run.Session,
+					Cwd:                run.Cwd,
+					MCPServers:         mcpServers,
+					AppendSystemPrompt: appendPrompt,
+					Meta:               meta,
+				})
+				if err == nil {
+					resumed = true
+				} else {
+					sess, err = client.NewSession(ctx, acp.NewSessionParams{
+						Cwd:                run.Cwd,
+						MCPServers:         mcpServers,
+						AppendSystemPrompt: appendPrompt,
+						Meta:               meta,
+					})
+				}
+				if err == nil {
+					sessionID = firstNonEmpty(sess.SessionID, run.Session)
+					if o.ReadOnly {
+						_ = client.SetMode(ctx, sessionID, "plan")
+					}
+					if run.Agent != "grok" && run.Model != "" {
+						err = client.SetModel(ctx, sessionID, run.Model)
+					}
+					if err == nil && run.Agent == "grok" && o.Queen != nil {
+						_ = client.SetConfigOption(ctx, sessionID, "reasoning_effort", "medium")
+					}
+				}
+			}
+			if err == nil {
+				promptToSend = run.Prompt
+				if run.Agent == "grok" && !resumed && strings.TrimSpace(sysPrompt) != "" {
+					promptToSend = "<superleo_system_instructions>\n" + strings.TrimSpace(sysPrompt) + "\n</superleo_system_instructions>\n\n" + run.Prompt
+				}
+				prompting.Store(true)
+				res, err = client.PromptBlocks(ctx, sessionID, acpPromptBlocks(promptToSend))
+				prompting.Store(false)
+			}
+		}
+	}
 	flushText()
 	mu.Lock()
 	answer := strings.TrimSpace(fullAnswer.String())
@@ -473,6 +654,10 @@ func (a *App) driveACPRun(ctx context.Context, cancel context.CancelFunc, o cliS
 		return
 	}
 
+	if ctx.Err() == nil && res.StopReason != "cancelled" && res.StopReason != "canceled" {
+		keepWarm = true
+	}
+
 	a.finishCLIRun(run, func(r *CLIRun) {
 		r.In = int(usage.InputTokens + usage.CachedReadTokens)
 		r.Out = int(usage.OutputTokens + usage.ThoughtTokens)
@@ -494,6 +679,11 @@ func (a *App) acpStartArgs(agent, model string, ask, readOnly, queen bool) []str
 	}
 	if agent == "grok" {
 		return grokACPArgs(model, ask, readOnly)
+	}
+	if tool, ok := a.customACPTool(agent); ok {
+		if _, args := customACPCommand(tool); len(args) > 0 {
+			return args
+		}
 	}
 	return acpArgsForRun(agent, ask, readOnly, queen)
 }

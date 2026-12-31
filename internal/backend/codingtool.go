@@ -41,6 +41,8 @@ type CodingTool struct {
 	Model string `json:"model,omitempty"`
 	// Preset is the catalogue entry it was made from, if any.
 	Preset string `json:"preset,omitempty"`
+	// Protocol is "" for one-shot CLI tools or "acp" for stdio ACP JSON-RPC agents.
+	Protocol string `json:"protocol,omitempty"`
 }
 
 // CodingToolPreset is a well-known coding CLI the add menu offers.

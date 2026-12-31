@@ -4386,6 +4386,7 @@ export namespace backend {
 	    command: string;
 	    model?: string;
 	    preset?: string;
+	    protocol?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new CodingTool(source);
@@ -4398,6 +4399,7 @@ export namespace backend {
 	        this.command = source["command"];
 	        this.model = source["model"];
 	        this.preset = source["preset"];
+	        this.protocol = source["protocol"];
 	    }
 	}
 	export class Dashboard {

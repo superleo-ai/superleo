@@ -63,6 +63,9 @@ type App struct {
 	// turnSess is each running turn's conversation, for its events
 	// (queen_console.go).
 	turnSess turnSessions
+	// acpPool keeps initialized ACP subprocesses warm across turns of the same
+	// conversation so follow-ups skip the 15-20s cold start.
+	acpPool *acpSessionPool
 	// abilities is what the last sync of the queen's skills and MCP did.
 	abilities AbilitiesState
 	// taps are in-process listeners on every emitted event, by id. See
@@ -453,6 +456,7 @@ func (a *App) Shutdown(ctx context.Context) {
 	// Free the agent door ports immediately so a restarting instance can claim
 	// :43782/:43781 without waiting for slow MCP/scheduler teardown.
 	a.stopAgentDoor()
+	a.closeACPPool()
 	a.stopHive()
 	a.stopTaskBoard()
 	a.stopLocalHive()
