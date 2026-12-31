@@ -923,53 +923,53 @@ func (a *App) buildFleetOverview(now time.Time) FleetOverviewData {
 	seenConv := map[string]bool{}
 	seenTermSession := map[string]bool{}
 
-	// 1. All SuperLeo coding runs today (local + remote).
+	// 1. All SuperLeo runs today (local + remote, including Queen turns for
+	// accurate token accounting; Queen turns stay out of the coding Sessions list).
 	for _, r := range a.CLIRuns() {
-		if r.Queen {
-			continue
-		}
 		m := ensure(r.Agent, r.Remote)
-		prompt := cliClip(strings.Join(strings.Fields(r.Prompt), " "), 72)
-		if r.State == "running" {
-			m.ActiveRuns++
-			if m.Doing == "" {
-				m.Doing = cliClip(prompt, 42)
-			}
-			convID := ""
-			if r.Thread != "" {
-				convID = "cli:" + r.Thread
-			}
-			if convID == "" || !seenConv[convID] {
-				if convID != "" {
-					seenConv[convID] = true
+		if !r.Queen {
+			prompt := cliClip(strings.Join(strings.Fields(r.Prompt), " "), 72)
+			if r.State == "running" {
+				m.ActiveRuns++
+				if m.Doing == "" {
+					m.Doing = cliClip(prompt, 42)
 				}
-				var tail []string
-				if d, err := a.CLIRunDetail(r.ID); err == nil {
-					tail = tailLinesFromEvents(d.Events, 5)
+				convID := ""
+				if r.Thread != "" {
+					convID = "cli:" + r.Thread
 				}
-				if len(tail) == 0 && prompt != "" {
-					tail = []string{"$ " + cliClip(prompt, 54)}
+				if convID == "" || !seenConv[convID] {
+					if convID != "" {
+						seenConv[convID] = true
+					}
+					var tail []string
+					if d, err := a.CLIRunDetail(r.ID); err == nil {
+						tail = tailLinesFromEvents(d.Events, 5)
+					}
+					if len(tail) == 0 && prompt != "" {
+						tail = []string{"$ " + cliClip(prompt, 54)}
+					}
+					out.Sessions = append(out.Sessions, FleetSessionMetric{
+						AgentID:   m.ID,
+						CLI:       m.CLI,
+						Machine:   m.Machine,
+						ConvID:    convID,
+						SessionID: r.Session,
+						Project:   lastElem(r.Cwd),
+						Title:     prompt,
+						Tail:      tail,
+						State:     "working",
+						Source:    "superleo",
+						Since:     r.Started.Format(time.RFC3339),
+						Tools:     r.Tools,
+					})
 				}
-				out.Sessions = append(out.Sessions, FleetSessionMetric{
-					AgentID:   m.ID,
-					CLI:       m.CLI,
-					Machine:   m.Machine,
-					ConvID:    convID,
-					SessionID: r.Session,
-					Project:   lastElem(r.Cwd),
-					Title:     prompt,
-					Tail:      tail,
-					State:     "working",
-					Source:    "superleo",
-					Since:     r.Started.Format(time.RFC3339),
-					Tools:     r.Tools,
-				})
 			}
 		}
 		if !r.Started.Before(startOfDay) {
 			m.RunsToday++
 			out.RunsToday++
-			tok := r.In + r.Out + r.Cache
+			tok := runTotalTokens(r)
 			if tok > 0 {
 				m.TokensToday += tok
 			}
@@ -1168,4 +1168,17 @@ func (a *App) buildFleetOverview(now time.Time) FleetOverviewData {
 	})
 
 	return out
+}
+
+// runTotalTokens returns total tokens for one CLIRun without double-counting
+// cached input tokens. ACP (grok/agy) and OpenAI-shaped usage already include
+// Cache inside In, whereas Claude CLI reports uncached In separately.
+func runTotalTokens(r CLIRun) int {
+	if r.Agent == "claude" || strings.HasPrefix(r.Agent, "claude.") {
+		return r.In + r.Cache + r.Out
+	}
+	if r.In >= r.Cache {
+		return r.In + r.Out
+	}
+	return r.Cache + r.Out
 }

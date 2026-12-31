@@ -189,3 +189,21 @@ func TestTailLinesFromEventsFormatsToolsTextAndErrors(t *testing.T) {
 		t.Fatalf("expected error line last, got %q", got[4])
 	}
 }
+
+func TestRunTotalTokensNoCacheDoubleCount(t *testing.T) {
+	// Grok ACP: In already includes Cache -> must NOT add Cache twice.
+	grok := CLIRun{Agent: "grok", Queen: true, In: 4343356, Out: 2961, Cache: 2069376}
+	if got := runTotalTokens(grok); got != 4346317 {
+		t.Fatalf("grok total = %d, want 4346317", got)
+	}
+	// Agy ACP: In=22519, Cache=0, Out=46 -> 22565.
+	agy := CLIRun{Agent: "agy", Queen: true, In: 22519, Out: 46, Cache: 0}
+	if got := runTotalTokens(agy); got != 22565 {
+		t.Fatalf("agy total = %d, want 22565", got)
+	}
+	// Claude CLI: uncached In + Cache + Out.
+	claude := CLIRun{Agent: "claude.air", In: 150, Out: 800, Cache: 50000}
+	if got := runTotalTokens(claude); got != 50950 {
+		t.Fatalf("claude total = %d, want 50950", got)
+	}
+}
